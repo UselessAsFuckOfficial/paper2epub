@@ -9,6 +9,7 @@ from pathlib import Path
 from xml.sax.saxutils import escape, quoteattr
 
 from .config import EpubConfig
+from .log import get_logger
 from .models import Publication
 from .overlays import format_duration
 
@@ -218,6 +219,13 @@ def write_epub(
                 archive.writestr(info, data)
             else:
                 archive.writestr(info, data, compresslevel=compression_level)
+
+    get_logger("package").info(
+        "wrote %s (%d entries, %.1f KiB)",
+        destination,
+        len(entries),
+        destination.stat().st_size / 1024,
+    )
     return destination
 
 

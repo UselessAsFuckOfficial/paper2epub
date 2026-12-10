@@ -14,6 +14,7 @@ with Media Overlay (read-aloud) audio. Standard library only; `PyYAML` is option
 - `src/paper2epub/overlays.py` — SMIL media overlays
 - `src/paper2epub/package.py` — OPF, container.xml, ZIP writing
 - `src/paper2epub/builder.py` — orchestration (`build_epub`)
+- `src/paper2epub/log.py` — rotating file logging (`configure_logging`, `get_logger`)
 - `config/sample.epub.toml` — the committed config (a local `config/epub.toml` is git-ignored)
 - `responses/` — sample input (3 blocks)
 - `tests/` — unit tests plus a full structural validation of the produced EPUB

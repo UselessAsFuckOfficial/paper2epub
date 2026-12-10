@@ -5,11 +5,13 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from pathlib import Path
 
 from . import __version__
 from .builder import BuildError, BuildResult, build_epub
 from .config import ConfigError, EpubConfig, load_config
 from .ingest import IngestError
+from .log import configure_logging, get_logger
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -36,6 +38,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="media overlay granularity (default: word)",
     )
     build.add_argument("-q", "--quiet", action="store_true", help="only print warnings and errors")
+    build.add_argument("-v", "--verbose", action="store_true", help="debug logging, mirrored to stderr")
+    build.add_argument("--log-file", metavar="PATH", help="write the progress log here")
+    build.add_argument("--no-log", action="store_true", help="do not write a progress log")
 
     dump = commands.add_parser("config", help="print the effective configuration as JSON")
     _add_config_options(dump)
@@ -80,7 +85,7 @@ def _load(args: argparse.Namespace) -> EpubConfig:
     return load_config(args.config, _collect_overrides(args))
 
 
-def _report(result: BuildResult, *, quiet: bool) -> None:
+def _report(result: BuildResult, *, quiet: bool, log_path: Path | None = None) -> None:
     for warning in result.warnings:
         print(f"warning: {warning}", file=sys.stderr)
     if quiet:
@@ -92,6 +97,8 @@ def _report(result: BuildResult, *, quiet: bool) -> None:
         f"{result.overlays} media overlays, {result.audio_files} audio files, "
         f"{duration:.1f}s of narration"
     )
+    if log_path is not None:
+        print(f"  log: {log_path}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -107,11 +114,20 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "config":
             print(json.dumps(config.to_mapping(), indent=2, ensure_ascii=False))
             return 0
+        if args.no_log:
+            config.logging.enabled = False
+        if args.log_file:
+            config.logging.file = args.log_file
+        log_path = configure_logging(config.logging, verbose=args.verbose)
+        log = get_logger("cli")
+        log.info("paper2epub %s: build start", __version__)
         result = build_epub(config)
     except (ConfigError, IngestError, BuildError, OSError) as exc:
+        get_logger("cli").error("%s: %s", type(exc).__name__, exc)
         print(f"error: {exc}", file=sys.stderr)
         return 2 if isinstance(exc, ConfigError) else 1
-    _report(result, quiet=args.quiet)
+    get_logger("cli").info("build finished")
+    _report(result, quiet=args.quiet, log_path=log_path)
     return 0
 
 

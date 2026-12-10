@@ -8,7 +8,10 @@ from pathlib import Path
 
 from .audio import probe_duration
 from .config import EpubConfig
+from .log import get_logger
 from .models import Block, BlockError, parse_block
+
+log = get_logger("ingest")
 
 
 class IngestError(RuntimeError):
@@ -33,6 +36,8 @@ def load_blocks(config: EpubConfig) -> LoadReport:
             f"no files matching {config.input.pattern!r} in {directory}"
         )
 
+    log.info("reading %d file(s) from %s", len(paths), directory)
+
     warnings: list[str] = []
     blocks: list[Block] = []
     seen: dict[str, str] = {}
@@ -54,20 +59,29 @@ def load_blocks(config: EpubConfig) -> LoadReport:
 
         if block is None:
             warnings.append(f"{path.name}: skipped (status is not 'completed')")
+            log.warning("%s: skipped, status is not 'completed'", path.name)
             continue
         if block.id in seen:
             warnings.append(
                 f"{path.name}: skipped duplicate blockId {block.id} "
                 f"(already seen in {seen[block.id]})"
             )
+            log.warning("%s: duplicate blockId %s", path.name, block.id)
             continue
         seen[block.id] = path.name
+        log.debug("%s: %s %r", path.name, block.kind, block.text[:60])
         blocks.append(_resolve_duration(block, config, warnings))
 
     if not blocks:
         raise IngestError(f"{directory}: no usable blocks found")
 
     blocks.sort(key=lambda block: (block.page, block.order))
+    log.info(
+        "blocks: %d usable from %d file(s), %d warning(s)",
+        len(blocks),
+        len(paths),
+        len(warnings),
+    )
     return LoadReport(blocks=blocks, warnings=warnings, files=len(paths))
 
 

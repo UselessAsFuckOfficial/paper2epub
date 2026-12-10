@@ -12,6 +12,7 @@ from pathlib import Path
 from .audio import AudioAsset, AudioStore
 from .config import EpubConfig
 from .ingest import load_blocks
+from .log import get_logger
 from .markup import render_document, render_navigation, render_stylesheet
 from .models import Block, Publication
 from .overlays import build_pars, render_smil
@@ -26,6 +27,8 @@ from .package import (
 from .structure import build_documents, resolve_role
 
 OEBPS = "OEBPS"
+
+log = get_logger("builder")
 
 
 class BuildError(RuntimeError):
@@ -45,6 +48,7 @@ class BuildResult:
 
 
 def build_epub(config: EpubConfig) -> BuildResult:
+    log.info("build start: %s", config.input.directory)
     report = load_blocks(config)
     warnings = list(report.warnings)
     blocks = report.blocks
@@ -59,13 +63,16 @@ def build_epub(config: EpubConfig) -> BuildResult:
     documents = build_documents(blocks, config, book_title=publication.title)
     if not documents:
         raise BuildError("no renderable content: every block was skipped or empty")
+    log.info("documents: %d", len(documents))
     store = AudioStore(config.audio.directory, extensions=config.audio.extensions)
     rendered = {item.block.id for document in documents for item in document.items}
     assets: dict[str, AudioAsset] = {}
     if config.overlay.enabled:
         for block in blocks:
             if block.audio is not None and block.id in rendered:
-                assets[block.id] = store.add(block.audio)
+                asset = store.add(block.audio)
+                assets[block.id] = asset
+                log.debug("clip %s -> %s (%.3fs)", block.id, asset.href, asset.duration)
         if not assets:
             warnings.append("no audio found: the EPUB is generated without media overlays")
 
@@ -130,6 +137,12 @@ def build_epub(config: EpubConfig) -> BuildResult:
         )
 
     total_duration = sum(overlay_durations.values())
+    log.info(
+        "overlays: %d, audio files: %d, narration: %.2fs",
+        len(overlay_durations),
+        len(store.assets),
+        total_duration,
+    )
     entries[f"{OEBPS}/package.opf"] = render_package_document(
         publication=publication,
         config=config,
@@ -149,6 +162,8 @@ def build_epub(config: EpubConfig) -> BuildResult:
         store_extensions=config.packaging.store_extensions,
         reproducible=config.packaging.reproducible,
     )
+    for warning in warnings:
+        log.warning(warning)
     return BuildResult(
         output=output,
         documents=len(documents),

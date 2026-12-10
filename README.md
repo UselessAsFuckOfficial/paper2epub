@@ -79,6 +79,7 @@ Three ways to change a value, in increasing precedence:
 | `[packaging]` | output path, EPUB version, compression level, which extensions are stored uncompressed, reproducibility |
 | `[style]` | typography knobs for the built-in stylesheet, or a complete replacement CSS file |
 | `[accessibility]` | schema.org accessibility metadata and summary |
+| `[logging]` | progress log: file, level, rotation size and backup count |
 
 A few notes on the less obvious ones:
 
@@ -122,6 +123,37 @@ Generated details worth knowing:
 - accessibility metadata (`schema:accessMode`, `accessibilityFeature`,
   `accessibilityHazard`, …) is emitted by default;
 - block ids are sanitised into valid XML ids (`blk-<blockId>`).
+
+## Progress log
+
+Every build writes a rotating log so you can see what happened afterwards. The
+default is `logs/paper2epub.log`, 256 KiB per file with three rotations (~1 MiB
+total, bounded by `[logging] max_bytes` and `backups`). The log path is printed
+at the end of each build.
+
+```bash
+paper2epub build                    # writes logs/paper2epub.log
+paper2epub build -v                 # same file at DEBUG, mirrored to stderr
+paper2epub build --log-file /tmp/x.log
+paper2epub build --no-log           # no file at all
+```
+
+A log line looks like this:
+
+```
+2026-12-10T23:28:53 INFO     paper2epub.ingest: blocks: 3 usable from 3 file(s), 0 warning(s)
+2026-12-10T23:28:53 INFO     paper2epub.builder: overlays: 1, audio files: 2, narration: 1.92s
+2026-12-10T23:28:53 INFO     paper2epub.package: wrote dist/book.epub (9 entries, 10.9 KiB)
+```
+
+From the library nothing is logged unless you ask for it:
+
+```python
+from paper2epub import configure_logging, load_config
+
+config = load_config("config/sample.epub.toml")
+configure_logging(config.logging)          # or LogConfig(enabled=False)
+```
 
 ## Library use
 

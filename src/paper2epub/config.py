@@ -34,6 +34,8 @@ DEFAULT_EXTENSIONS = {
     "audio/webm": ".weba",
 }
 
+LOG_LEVELS = frozenset({"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"})
+
 DEFAULT_BLOCK_TYPES = {
     "main_title": "heading:1",
     "subtitle": "subtitle",
@@ -136,6 +138,16 @@ class AccessibilityConfig:
 
 
 @dataclass(slots=True)
+class LogConfig:
+    enabled: bool = True
+    file: str = "logs/paper2epub.log"
+    level: str = "INFO"
+    max_bytes: int = 262_144
+    backups: int = 3
+    console: bool = False
+
+
+@dataclass(slots=True)
 class EpubConfig:
     input: InputConfig = field(default_factory=InputConfig)
     book: BookConfig = field(default_factory=BookConfig)
@@ -145,6 +157,7 @@ class EpubConfig:
     packaging: PackagingConfig = field(default_factory=PackagingConfig)
     style: StyleConfig = field(default_factory=StyleConfig)
     accessibility: AccessibilityConfig = field(default_factory=AccessibilityConfig)
+    logging: LogConfig = field(default_factory=LogConfig)
 
     def to_mapping(self) -> dict[str, Any]:
         return asdict(self)
@@ -159,6 +172,7 @@ SECTIONS: dict[str, type] = {
     "packaging": PackagingConfig,
     "style": StyleConfig,
     "accessibility": AccessibilityConfig,
+    "logging": LogConfig,
 }
 
 
@@ -259,6 +273,7 @@ def validate(config: EpubConfig) -> list[str]:
     """Return a list of human-readable problems with ``config``."""
     problems: list[str] = []
     overlay, packaging, structure = config.overlay, config.packaging, config.structure
+    logs = config.logging
 
     if overlay.granularity not in {"word", "block"}:
         problems.append("overlay.granularity: expected 'word' or 'block'")
@@ -285,6 +300,14 @@ def validate(config: EpubConfig) -> list[str]:
     for media_type in config.audio.extensions:
         if "/" not in media_type:
             problems.append(f"audio.extensions.{media_type}: not a media type")
+    if logs.level.strip().upper() not in LOG_LEVELS:
+        problems.append(
+            f"logging.level: expected one of {', '.join(sorted(LOG_LEVELS))}"
+        )
+    if logs.max_bytes < 1024:
+        problems.append("logging.max_bytes: expected at least 1024")
+    if logs.backups < 1:
+        problems.append("logging.backups: expected at least 1")
     return problems
 
 

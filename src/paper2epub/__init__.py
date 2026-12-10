@@ -2,6 +2,7 @@
 
 from .builder import BuildError, BuildResult, build_epub
 from .config import ConfigError, EpubConfig, load_config
+from .log import configure_logging, get_logger
 
 __version__ = "0.1.0"
 
@@ -12,5 +13,7 @@ __all__ = [
     "EpubConfig",
     "__version__",
     "build_epub",
+    "configure_logging",
+    "get_logger",
     "load_config",
 ]

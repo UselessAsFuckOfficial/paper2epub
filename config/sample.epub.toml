@@ -126,3 +126,15 @@ indent_first_line = true
 [accessibility]
 include_metadata = true
 summary = ""                   # empty -> a sensible default based on the content
+
+
+# ---------------------------------------------------------------------------
+# Progress log. Rotating files, so a build can be traced after the fact.
+# ---------------------------------------------------------------------------
+[logging]
+enabled = true
+file = "logs/paper2epub.log"
+level = "INFO"                 # DEBUG | INFO | WARNING | ERROR | CRITICAL
+max_bytes = 262144             # 256 KiB per file, then rotate
+backups = 3                    # -> at most 4 files, ~1 MiB in total
+console = false                # mirror to stderr (--verbose always does)

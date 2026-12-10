@@ -5,6 +5,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from .config import EpubConfig
+from .log import get_logger
+
+log = get_logger("structure")
 from .models import Block
 
 
@@ -133,6 +136,12 @@ def build_documents(
 
     for document in documents:
         _finalise(document, book_title)
+        log.debug(
+            "document %d: %d block(s), title %r",
+            document.number,
+            len(document.items),
+            document.title,
+        )
     return documents
 
 
