@@ -1,0 +1,128 @@
+# ============================================================================
+# paper2epub - the single place where the generated EPUB is configured.
+#
+# Every option below is optional; the value shown is the built-in default.
+# Unknown options are rejected, so typos fail loudly instead of silently.
+# Relative paths are resolved against the directory you run the command from.
+# ============================================================================
+
+# ---------------------------------------------------------------------------
+# Where the response files come from.
+# ---------------------------------------------------------------------------
+[input]
+directory = "responses"        # folder holding the response files
+pattern = "response_*.json"    # glob for the files, read in name order
+
+
+# ---------------------------------------------------------------------------
+# Publication metadata (Dublin Core). Empty strings mean "derive it".
+# ---------------------------------------------------------------------------
+[book]
+title = ""                     # empty -> first level-1 heading in the responses
+subtitle = ""
+authors = []                   # empty -> blocks rendered as "byline"/"author"
+language = "en"
+identifier = ""                # empty -> urn:uuid derived from the book content
+publisher = ""
+description = ""
+subjects = []
+rights = ""
+date = ""                      # dc:date, e.g. "2026" (empty -> omitted)
+series = ""
+# series_index = 1.0
+cover_image = ""               # path to a JPEG/PNG/SVG, empty -> no cover
+modified = ""                  # dcterms:modified, empty -> newest response mtime
+
+
+# ---------------------------------------------------------------------------
+# How blocks become headings and documents.
+#
+# block_types maps a response block "type" to a role:
+#   "heading"      -> heading, level taken from the block's headingLevel
+#   "heading:N"    -> forced heading at level N (1-6)
+#   "paragraph"    -> plain paragraph
+#   "skip"         -> dropped from the book (audio and all)
+#   "<any-word>"   -> paragraph with that CSS class, e.g. "byline"
+# Types that are not listed fall back to the block's headingLevel.
+# ---------------------------------------------------------------------------
+[structure]
+nav_title = "Contents"
+split_heading_level = 1        # headings at or above this level start a new document
+split_on_page_break = false    # also start a new document when the page changes
+text_source = "raw"            # "raw" (rawContent) or "transcript"
+skip_empty = true              # drop blocks with no text
+
+[structure.block_types]
+main_title = "heading:1"
+subtitle = "subtitle"
+chapter_title = "heading:1"
+section_title = "heading:2"
+improved_author_info = "byline"
+watermark = "skip"
+
+
+# ---------------------------------------------------------------------------
+# Read-aloud support (EPUB 3 Media Overlays / SMIL).
+# ---------------------------------------------------------------------------
+[overlay]
+enabled = true
+granularity = "word"           # "word" (highlight per word) or "block"
+active_class = "-epub-media-overlay-active"           # class the reader adds while speaking
+playback_active_class = "-epub-media-overlay-playing" # class added to <body> during playback
+highlight_color = "#ffe082"
+block_fallback = true          # blocks without word timings get one clip for the paragraph
+
+
+# ---------------------------------------------------------------------------
+# Audio files inside the EPUB.
+# ---------------------------------------------------------------------------
+[audio]
+# Clips are content-addressed: identical audio is stored once, automatically.
+directory = "audio"            # folder inside OEBPS
+duration_source = "auto"       # "auto" | "container" (parse MP4) | "metadata" (itemDuration)
+
+[audio.extensions]             # media type -> file extension
+"audio/mp4" = ".m4a"
+"audio/aac" = ".aac"
+"audio/mpeg" = ".mp3"
+"audio/ogg" = ".ogg"
+"audio/wav" = ".wav"
+"audio/webm" = ".weba"
+
+
+# ---------------------------------------------------------------------------
+# Container / archive level settings.
+# ---------------------------------------------------------------------------
+[packaging]
+output = "dist/book.epub"
+epub_version = "3.0"           # "3.0" or "3.3"
+compression_level = 6          # 0 (store) - 9 (smallest); applies to text entries
+store_extensions = [".m4a", ".mp4", ".aac", ".mp3", ".ogg", ".wav", ".weba", ".jpg", ".jpeg", ".png", ".gif", ".webp"]
+reproducible = true            # fixed zip timestamps -> identical bytes on rebuild
+include_nav_in_spine = true    # expose nav.xhtml in the spine (linear="no")
+include_page_list = true       # emit a page-list nav from the "page" field
+
+
+# ---------------------------------------------------------------------------
+# Typography. Ignored for the body when css_file is set (the overlay rules are
+# still appended so highlighting keeps working).
+# ---------------------------------------------------------------------------
+[style]
+css_file = ""                  # path to a complete replacement stylesheet
+font_family = 'Georgia, "Iowan Old Style", "Palatino Linotype", serif'
+font_size = "1em"
+line_height = 1.5
+text_align = "justify"
+max_width = "36em"
+heading_font_family = 'Helvetica, Arial, sans-serif'
+text_color = "#111111"
+background_color = "#ffffff"
+indent_first_line = true
+
+
+# ---------------------------------------------------------------------------
+# schema.org accessibility metadata in the package document.
+# ---------------------------------------------------------------------------
+[accessibility]
+include_metadata = true
+summary = ""                   # empty -> a sensible default based on the content

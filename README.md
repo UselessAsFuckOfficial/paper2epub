@@ -1,0 +1,157 @@
+# paper2epub
+
+Builds an **EPUB 3** book with **read-aloud audio** (EPUB 3 Media Overlays) out of the
+`response_*.json` files produced by Paper2Audio.
+
+Each response file is one narrated block: a piece of text plus the audio that speaks it,
+with word-level timestamps. `paper2epub` turns that pile of blocks into a normal EPUB —
+chapters, navigation, page list, accessibility metadata — where tapping a sentence
+highlights the words as they are spoken.
+
+```
+responses/response_0000.json ─┐
+responses/response_0001.json ─┼─> paper2epub ─> dist/book.epub
+responses/response_0002.json ─┘                 (EPUB 3 + SMIL overlays + AAC audio)
+```
+
+## Install
+
+```bash
+pip install -e .            # from the repository root
+# or run without installing:
+PYTHONPATH=src python -m paper2epub build
+```
+
+No runtime dependencies beyond Python 3.11+ (the standard library parses TOML, reads the
+MP4 duration and writes the ZIP). `PyYAML` is optional, only for YAML config files.
+
+## Quick start
+
+```bash
+paper2epub build                       # uses config/epub.toml and ./responses
+paper2epub build -o dist/book.epub     # explicit output
+paper2epub build --title "My Book" --author "Jane Doe" --author "John Roe"
+paper2epub build --no-overlays         # text-only EPUB
+paper2epub config                      # print the effective configuration as JSON
+```
+
+The output opens in Thorium, Calibre, Apple Books, Kobo, Readium-based readers, etc.
+
+## Input
+
+Every `responses/response_*.json` holds a single object. Only these fields are used:
+
+| Field | Use |
+| --- | --- |
+| `blockId` | stable identity; also the base of the XHTML/SMIL ids |
+| `status` | anything other than `completed` is skipped |
+| `audio_base64`, `contentType` | the narration clip (base64) and its media type |
+| `metadata.type` | block kind, mapped to a heading/paragraph/skip role |
+| `metadata.rawContent` / `metadata.transcript` | the text that is rendered |
+| `metadata.page`, `metadata.index` | reading order and page-break markers |
+| `metadata.itemDuration` | fallback duration when the container cannot be parsed |
+| `metadata.headingLevel` | heading level `1`-`6`; `100` means "not a heading" |
+| `metadata.wordTimestampsNew` | word offsets *inside that block's clip* |
+
+Files are read in name order and sorted by `(page, index)`. Duplicate `blockId`s are
+skipped with a warning; so are blocks whose text is empty.
+
+## Configuration
+
+Everything lives in **[`config/epub.toml`](config/epub.toml)** — one file, every knob,
+with comments. Unknown options are rejected, so a typo fails loudly instead of silently
+falling back to a default. Three ways to change a value, in increasing precedence:
+
+1. edit `config/epub.toml`;
+2. pass a different file with `-c other.toml` (`.json` and `.yaml` also work);
+3. override one value on the command line: `--set packaging.compression_level=9`.
+
+| Section | What it controls |
+| --- | --- |
+| `[input]` | where the response files are and which glob selects them |
+| `[book]` | Dublin Core metadata: title, authors, language, identifier, publisher, subjects, rights, series, cover image, `dcterms:modified` |
+| `[structure]` | how block types become headings/paragraphs, where documents are split, which text to render |
+| `[structure.block_types]` | `type -> "heading[:N]" / "paragraph" / "skip" / "<css class>"` |
+| `[overlay]` | media overlays: on/off, word or block granularity, highlight CSS class and colour |
+| `[audio]` | audio folder inside the EPUB, media-type to extension map, duration source |
+| `[packaging]` | output path, EPUB version, compression level, which extensions are stored uncompressed, reproducibility |
+| `[style]` | typography knobs for the built-in stylesheet, or a complete replacement CSS file |
+| `[accessibility]` | schema.org accessibility metadata and summary |
+
+A few notes on the less obvious ones:
+
+- **`book.title` / `book.authors`** may stay empty; they are then derived from the blocks
+  rendered as `heading:1` and `byline`.
+- **`book.identifier`** may stay empty; a deterministic `urn:uuid` is derived from the
+  content, so the same input always produces the same book.
+- **`structure.text_source`** picks `rawContent` (`"raw"`) or `transcript`.
+- **`overlay.granularity`** — `"word"` wraps every word in a `<span>` and emits one SMIL
+  `par` per word; `"block"` emits one `par` per paragraph (smaller files, coarser
+  highlighting). Blocks without word timestamps fall back to a whole-block clip when
+  `overlay.block_fallback` is on.
+- **`packaging.compression_level`** applies to text entries; audio and images listed in
+  `packaging.store_extensions` are stored as-is because they are already compressed.
+  `mimetype` is always first and always stored, as OCF requires.
+- **`packaging.reproducible`** writes fixed ZIP timestamps, so rebuilding unchanged input
+  produces byte-identical files.
+
+## What ends up in the EPUB
+
+```
+mimetype                        (stored, first entry)
+META-INF/container.xml
+OEBPS/package.opf               metadata, manifest, spine, media:duration
+OEBPS/nav.xhtml                 toc + landmarks + page-list
+OEBPS/styles/book.css           generated or your own file + highlight rules
+OEBPS/text/chapter-0001.xhtml   one document per chapter (split on headings)
+OEBPS/overlays/chapter-0001.smil  one overlay per document
+OEBPS/audio/<sha>.m4a           content-addressed clips, identical audio stored once
+```
+
+Generated details worth knowing:
+
+- text is split into word `<span id=...>`s only when word-level overlays are enabled;
+  the paragraph text is then rebuilt from `wordTimestampsNew` so highlights and audio
+  always line up;
+- `<span epub:type="pagebreak">` markers come from `metadata.page`, and feed the
+  `page-list` navigation;
+- the package document carries `media:active-class`, `media:playback-active-class`, a
+  total `media:duration` and one `media:duration` per SMIL file;
+- accessibility metadata (`schema:accessMode`, `accessibilityFeature`,
+  `accessibilityHazard`, …) is emitted by default;
+- block ids are sanitised into valid XML ids (`blk-<blockId>`).
+
+## Library use
+
+```python
+from paper2epub import build_epub, load_config
+
+config = load_config("config/epub.toml", overrides=["overlay.granularity=block"])
+result = build_epub(config)
+print(result.output, result.documents, result.overlays, result.total_duration)
+for warning in result.warnings:
+    print("warning:", warning)
+```
+
+## Development
+
+```bash
+pip install -e ".[dev]"
+pytest                     # 60+ tests, including a full EPUB structural validation
+ruff check src tests
+```
+
+The end-to-end tests unzip the produced book and assert the invariants a reader relies
+on: `mimetype` first and stored, container → package resolution, manifest/spine
+consistency, every SMIL `text` reference resolving to an existing XHTML id, every clip
+inside its audio file's duration, page-list targets existing, and byte-identical
+rebuilds.
+
+## Limits
+
+- One block per response file; the `responses/` glob is the only input.
+- Text is taken verbatim from `rawContent`/`transcript` (XML-escaped, never interpreted
+  as markup).
+- Media overlays are word- or block-granular; nested `par` escalation is not emitted.
+- Only core media types are expected for audio (`audio/mp4`, `audio/mpeg`, `audio/ogg`,
+  `audio/wav`); anything else is embedded with its own media type and may not play.

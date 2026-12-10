@@ -1,0 +1,35 @@
+# AGENTS.md
+
+## What this is
+`paper2epub` turns Paper2Audio `responses/response_*.json` files into an EPUB 3 book
+with Media Overlay (read-aloud) audio. Standard library only; `PyYAML` is optional.
+
+## Layout
+- `src/paper2epub/config.py` — typed config dataclasses, TOML/JSON/YAML loading, `--set` overrides, validation
+- `src/paper2epub/models.py` — `Block`/`Word`/`AudioClip`, response parsing
+- `src/paper2epub/ingest.py` — read the responses dir, dedupe, order, resolve durations
+- `src/paper2epub/audio.py` — media-type sniffing, MP4 duration probing (mvhd/mdhd), content-addressed store
+- `src/paper2epub/structure.py` — roles (skip/heading/paragraph) and document splitting
+- `src/paper2epub/markup.py` — XHTML documents, nav, CSS
+- `src/paper2epub/overlays.py` — SMIL media overlays
+- `src/paper2epub/package.py` — OPF, container.xml, ZIP writing
+- `src/paper2epub/builder.py` — orchestration (`build_epub`)
+- `config/epub.toml` — the single place where the book is configured
+- `responses/` — sample input (3 blocks)
+- `tests/` — unit tests plus a full structural validation of the produced EPUB
+
+## Conventions
+- Python 3.11+, `from __future__ import annotations`, dataclasses with `slots=True`.
+- No runtime dependencies. Keep the MP4 probing and XML generation stdlib-only.
+- All user-facing knobs go into `config/epub.toml` **and** the dataclass in `config.py`;
+  `validate()` in that module rejects nonsense.
+- Keep output deterministic: sorted manifest order, content-addressed audio names,
+  fixed ZIP timestamps when `packaging.reproducible` is true.
+
+## Commands
+```bash
+PYTHONPATH=src python -m paper2epub build      # build dist/book.epub
+PYTHONPATH=src python -m paper2epub config     # dump effective config
+PYTHONPATH=src python -m pytest -q
+python -m ruff check src tests
+```
