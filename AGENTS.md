@@ -31,5 +31,6 @@ with Media Overlay (read-aloud) audio. Standard library only; `PyYAML` is option
 PYTHONPATH=src python -m paper2epub build      # build dist/book.epub
 PYTHONPATH=src python -m paper2epub config     # dump effective config
 PYTHONPATH=src python -m pytest -q
+python tools/serve.py                      # serve dist/ on :12000 for manual testing
 python -m ruff check src tests
 ```

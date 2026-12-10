@@ -137,8 +137,12 @@ for warning in result.warnings:
 
 ```bash
 pip install -e ".[dev]"
-pytest                     # 60+ tests, including a full EPUB structural validation
+pytest                     # 70+ tests, including a full EPUB structural validation
 ruff check src tests
+
+# hand the built book to a browser (correct content types for .epub/.smil)
+python tools/serve.py                      # http://localhost:12000 serving dist/
+python tools/serve.py --port 12001
 ```
 
 The end-to-end tests unzip the produced book and assert the invariants a reader relies
