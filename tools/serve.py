@@ -22,6 +22,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         **http.server.SimpleHTTPRequestHandler.extensions_map,
         ".epub": "application/epub+zip",
         ".smil": "application/smil+xml",
+        # show source files in the browser instead of downloading them
+        ".py": "text/plain; charset=utf-8",
+        ".toml": "text/plain; charset=utf-8",
+        ".md": "text/plain; charset=utf-8",
+        ".json": "text/plain; charset=utf-8",
+        ".cfg": "text/plain; charset=utf-8",
+        ".txt": "text/plain; charset=utf-8",
     }
 
     def log_message(self, fmt: str, *args) -> None:
