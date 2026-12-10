@@ -28,7 +28,7 @@ MP4 duration and writes the ZIP). `PyYAML` is optional, only for YAML config fil
 ## Quick start
 
 ```bash
-paper2epub build                       # uses config/epub.toml and ./responses
+paper2epub build                       # uses config/epub.toml, ./responses
 paper2epub build -o dist/book.epub     # explicit output
 paper2epub build --title "My Book" --author "Jane Doe" --author "John Roe"
 paper2epub build --no-overlays         # text-only EPUB
@@ -58,11 +58,13 @@ skipped with a warning; so are blocks whose text is empty.
 
 ## Configuration
 
-Everything lives in **[`config/epub.toml`](config/epub.toml)** — one file, every knob,
-with comments. Unknown options are rejected, so a typo fails loudly instead of silently
-falling back to a default. Three ways to change a value, in increasing precedence:
+Everything lives in **`config/epub.toml`** — one file, every knob, with comments. That
+file is git-ignored: the committed [`config/sample.epub.toml`](config/sample.epub.toml)
+is the template, and it is also used as-is when no local config exists. Unknown options
+are rejected, so a typo fails loudly instead of silently falling back to a default.
+Three ways to change a value, in increasing precedence:
 
-1. edit `config/epub.toml`;
+1. copy the sample and edit it: `cp config/sample.epub.toml config/epub.toml`;
 2. pass a different file with `-c other.toml` (`.json` and `.yaml` also work);
 3. override one value on the command line: `--set packaging.compression_level=9`.
 
@@ -126,7 +128,7 @@ Generated details worth knowing:
 ```python
 from paper2epub import build_epub, load_config
 
-config = load_config("config/epub.toml", overrides=["overlay.granularity=block"])
+config = load_config("config/sample.epub.toml", overrides=["overlay.granularity=block"])
 result = build_epub(config)
 print(result.output, result.documents, result.overlays, result.total_duration)
 for warning in result.warnings:

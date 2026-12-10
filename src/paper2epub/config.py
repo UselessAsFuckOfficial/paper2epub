@@ -3,6 +3,9 @@
 ``config/epub.toml`` holds the whole configuration; this module turns it into
 typed dataclasses, rejects unknown options (typos would otherwise silently fall
 back to defaults) and applies ``--set a.b=value`` overrides from the CLI.
+
+The real file is git-ignored. ``config/sample.epub.toml`` is the committed
+template and is used as-is when no local configuration exists.
 """
 
 from __future__ import annotations
@@ -15,7 +18,12 @@ from pathlib import Path
 from types import NoneType, UnionType
 from typing import Any, Union, get_args, get_origin, get_type_hints
 
-CONFIG_SEARCH_PATH = ("config/epub.toml", "epub.toml")
+CONFIG_SEARCH_PATH = (
+    "config/epub.toml",
+    "config/sample.epub.toml",
+    "epub.toml",
+    "sample.epub.toml",
+)
 
 DEFAULT_EXTENSIONS = {
     "audio/mp4": ".m4a",

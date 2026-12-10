@@ -20,7 +20,7 @@ def test_defaults_when_file_is_empty(tmp_path):
 
 
 def test_shipped_config_is_valid(root):
-    config = load_config(root / "config" / "epub.toml")
+    config = load_config(root / "config" / "sample.epub.toml")
     assert config.packaging.output.endswith(".epub")
     assert config.audio.extensions["audio/mp4"] == ".m4a"
 

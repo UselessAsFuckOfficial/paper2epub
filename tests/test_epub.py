@@ -224,7 +224,7 @@ def test_cli_builds_the_same_book(tmp_path, responses, root):
         [
             "build",
             "--config",
-            str(root / "config" / "epub.toml"),
+            str(root / "config" / "sample.epub.toml"),
             "--responses",
             str(responses),
             "--output",
@@ -248,7 +248,7 @@ def test_cli_reports_config_errors(tmp_path, root, capsys):
 def test_cli_config_command_prints_effective_settings(root, capsys):
     from paper2epub.cli import main
 
-    assert main(["config", "--config", str(root / "config" / "epub.toml")]) == 0
+    assert main(["config", "--config", str(root / "config" / "sample.epub.toml")]) == 0
     payload = json.loads(capsys.readouterr().out)
     assert payload["overlay"]["granularity"] == "word"
     assert payload["packaging"]["compression_level"] == 6

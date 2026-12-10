@@ -25,7 +25,7 @@ def responses() -> Path:
 @pytest.fixture
 def config(tmp_path: Path, responses: Path):
     return load_config(
-        ROOT / "config" / "epub.toml",
+        ROOT / "config" / "sample.epub.toml",
         overrides=[
             f"input.directory={json.dumps(str(responses))}",
             f"packaging.output={json.dumps(str(tmp_path / 'book.epub'))}",

@@ -14,14 +14,14 @@ with Media Overlay (read-aloud) audio. Standard library only; `PyYAML` is option
 - `src/paper2epub/overlays.py` — SMIL media overlays
 - `src/paper2epub/package.py` — OPF, container.xml, ZIP writing
 - `src/paper2epub/builder.py` — orchestration (`build_epub`)
-- `config/epub.toml` — the single place where the book is configured
+- `config/sample.epub.toml` — the committed config (a local `config/epub.toml` is git-ignored)
 - `responses/` — sample input (3 blocks)
 - `tests/` — unit tests plus a full structural validation of the produced EPUB
 
 ## Conventions
 - Python 3.11+, `from __future__ import annotations`, dataclasses with `slots=True`.
 - No runtime dependencies. Keep the MP4 probing and XML generation stdlib-only.
-- All user-facing knobs go into `config/epub.toml` **and** the dataclass in `config.py`;
+- All user-facing knobs go into `config/sample.epub.toml` **and** the dataclass in `config.py`;
   `validate()` in that module rejects nonsense.
 - Keep output deterministic: sorted manifest order, content-addressed audio names,
   fixed ZIP timestamps when `packaging.reproducible` is true.

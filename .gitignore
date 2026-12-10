@@ -6,3 +6,6 @@ dist/
 .pytest_cache/
 .ruff_cache/
 .venv/
+
+# local configuration: cp config/sample.epub.toml config/epub.toml
+config/epub.toml
