@@ -138,6 +138,12 @@ class AccessibilityConfig:
 
 
 @dataclass(slots=True)
+class PipelineConfig:
+    workdir: str = ""              # empty -> <output dir>/.paper2epub
+    keep_artifacts: bool = True    # False removes the work dir after a full build
+
+
+@dataclass(slots=True)
 class LogConfig:
     enabled: bool = True
     file: str = "logs/paper2epub.log"
@@ -157,6 +163,7 @@ class EpubConfig:
     packaging: PackagingConfig = field(default_factory=PackagingConfig)
     style: StyleConfig = field(default_factory=StyleConfig)
     accessibility: AccessibilityConfig = field(default_factory=AccessibilityConfig)
+    pipeline: PipelineConfig = field(default_factory=PipelineConfig)
     logging: LogConfig = field(default_factory=LogConfig)
 
     def to_mapping(self) -> dict[str, Any]:
@@ -172,6 +179,7 @@ SECTIONS: dict[str, type] = {
     "packaging": PackagingConfig,
     "style": StyleConfig,
     "accessibility": AccessibilityConfig,
+    "pipeline": PipelineConfig,
     "logging": LogConfig,
 }
 

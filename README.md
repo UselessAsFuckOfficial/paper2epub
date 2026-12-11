@@ -33,6 +33,7 @@ paper2epub build -o dist/book.epub     # explicit output
 paper2epub build --title "My Book" --author "Jane Doe" --author "John Roe"
 paper2epub build --no-overlays         # text-only EPUB
 paper2epub config                      # print the effective configuration as JSON
+paper2epub status                      # which build steps are already done
 ```
 
 The output opens in Thorium, Calibre, Apple Books, Kobo, Readium-based readers, etc.
@@ -79,6 +80,7 @@ Three ways to change a value, in increasing precedence:
 | `[packaging]` | output path, EPUB version, compression level, which extensions are stored uncompressed, reproducibility |
 | `[style]` | typography knobs for the built-in stylesheet, or a complete replacement CSS file |
 | `[accessibility]` | schema.org accessibility metadata and summary |
+| `[pipeline]` | work directory for the resumable build steps |
 | `[logging]` | progress log: file, level, rotation size and backup count |
 
 A few notes on the less obvious ones:
@@ -123,6 +125,60 @@ Generated details worth knowing:
 - accessibility metadata (`schema:accessMode`, `accessibilityFeature`,
   `accessibilityHazard`, …) is emitted by default;
 - block ids are sanitised into valid XML ids (`blk-<blockId>`).
+
+## Resumable builds
+
+The build is six steps, and each one checkpoints its output in a work directory
+(`<output dir>/.paper2epub` by default, git-ignored). That makes it
+interruptible: stop after any step, come back later, and the next run starts at
+the first step that is not finished.
+
+| # | step | reads | writes |
+| --- | --- | --- | --- |
+| 1 | `ingest` | `responses/*.json` | `blocks.json` |
+| 2 | `structure` | `blocks.json` | `documents.json` |
+| 3 | `audio` | blocks + documents | `audio/*.m4a`, `audio/manifest.json` |
+| 4 | `markup` | blocks + documents | `OEBPS/text/*.xhtml`, `nav.xhtml`, `book.css` |
+| 5 | `overlays` | + audio manifest | `OEBPS/overlays/*.smil`, `overlays.json` |
+| 6 | `package` | `OEBPS` + manifests | the finished `.epub` |
+
+```bash
+paper2epub status                     # what is done, stale, pending or failed
+paper2epub build --stop-after audio   # run the first three steps, then stop
+paper2epub build                      # resume at markup
+paper2epub build --from overlays      # redo overlays and everything after it
+paper2epub build --force              # ignore every checkpoint
+```
+
+`status` is what tells you where you left off:
+
+```
+work dir: dist/.paper2epub
+step       state       time  artifacts
+ingest     done       0.02s  blocks.json
+structure  done       0.00s  documents.json
+audio      done       0.03s  audio
+markup     pending        -  -
+overlays   pending        -  -
+package    pending        -  -
+
+next: markup - run `paper2epub build` to continue
+```
+
+A step counts as `done` only while its inputs are unchanged. Each checkpoint
+stores the hash of the config keys it reads plus the artifacts it consumes, so:
+
+- editing a `response_*.json` makes `ingest` `stale` and everything after it
+  `pending`;
+- changing `overlay.granularity` re-runs `markup`, `overlays` and `package` but
+  keeps `ingest`, `structure` and `audio`;
+- deleting an artifact reports `missing`, deleting only the `.epub` re-runs
+  `package`;
+- a crash or error is recorded as `failed` with its message, and the next build
+  retries that step.
+
+`[pipeline] workdir` puts the checkpoints elsewhere; `keep_artifacts = false`
+deletes them after a successful build.
 
 ## Progress log
 

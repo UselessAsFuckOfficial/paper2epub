@@ -13,3 +13,6 @@ config/epub.toml
 # build logs
 logs/
 *.log
+
+# resumable build work directories
+.paper2epub/

@@ -8,10 +8,12 @@ import sys
 from pathlib import Path
 
 from . import __version__
-from .builder import BuildError, BuildResult, build_epub
+from .builder import BuildError, BuildResult
 from .config import ConfigError, EpubConfig, load_config
 from .ingest import IngestError
 from .log import configure_logging, get_logger
+from .pipeline import Pipeline
+from .state import STEPS
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -41,9 +43,30 @@ def build_parser() -> argparse.ArgumentParser:
     build.add_argument("-v", "--verbose", action="store_true", help="debug logging, mirrored to stderr")
     build.add_argument("--log-file", metavar="PATH", help="write the progress log here")
     build.add_argument("--no-log", action="store_true", help="do not write a progress log")
+    build.add_argument(
+        "--stop-after",
+        choices=STEPS,
+        metavar="STEP",
+        help="stop after STEP; a later build resumes at the next one",
+    )
+    build.add_argument(
+        "--from",
+        dest="from_step",
+        choices=STEPS,
+        metavar="STEP",
+        help="re-run from STEP onwards, ignoring the earlier checkpoints",
+    )
+    build.add_argument("--force", action="store_true", help="re-run every step")
+    build.add_argument("--workdir", metavar="DIR", help="pipeline work directory")
 
     dump = commands.add_parser("config", help="print the effective configuration as JSON")
     _add_config_options(dump)
+
+    status = commands.add_parser("status", help="show which build steps are done")
+    _add_config_options(status)
+    status.add_argument("-o", "--output", metavar="PATH", help="output .epub path")
+    status.add_argument("-r", "--responses", metavar="DIR", help="directory with response files")
+    status.add_argument("--workdir", metavar="DIR", help="pipeline work directory")
     return parser
 
 
@@ -90,6 +113,13 @@ def _report(result: BuildResult, *, quiet: bool, log_path: Path | None = None) -
         print(f"warning: {warning}", file=sys.stderr)
     if quiet:
         return
+    if result.stopped_after is not None:
+        print(f"stopped after {result.stopped_after}")
+        if result.next_step:
+            print(f"  next: {result.next_step} - run `paper2epub build` to continue")
+        if log_path is not None:
+            print(f"  log: {log_path}")
+        return
     duration = result.total_duration
     print(f"wrote {result.output} ({result.output.stat().st_size / 1024:.1f} KiB)")
     print(
@@ -101,9 +131,28 @@ def _report(result: BuildResult, *, quiet: bool, log_path: Path | None = None) -
         print(f"  log: {log_path}")
 
 
+def _print_status(pipeline: Pipeline, config: EpubConfig) -> int:
+    statuses = pipeline.status()
+    width = max(len(status.name) for status in statuses)
+    print(f"work dir: {pipeline.workdir}")
+    print(f"{'step'.ljust(width)}  {'state':<8} {'time':>7}  artifacts")
+    for status in statuses:
+        timing = "-" if status.duration is None else f"{status.duration:.2f}s"
+        artifacts = ", ".join(status.outputs or []) or "-"
+        detail = f"  ({status.detail})" if status.detail else ""
+        print(f"{status.name.ljust(width)}  {status.state:<8} {timing:>7}  {artifacts}{detail}")
+    pending = next((status.name for status in statuses if status.state != "done"), None)
+    if pending is None:
+        print(f"\nall steps are done; the book is at {config.packaging.output}")
+    else:
+        print(f"\nnext: {pending} - run `paper2epub build` to continue")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
-    if argv and argv[0] not in {"build", "config", "-h", "--help", "--version"}:
+    commands = {"build", "config", "status", "-h", "--help", "--version"}
+    if argv and argv[0] not in commands:
         argv.insert(0, "build")
     elif not argv:
         argv = ["build"]
@@ -114,6 +163,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "config":
             print(json.dumps(config.to_mapping(), indent=2, ensure_ascii=False))
             return 0
+        pipeline = Pipeline(config, workdir=getattr(args, "workdir", None))
+        if args.command == "status":
+            return _print_status(pipeline, config)
         if args.no_log:
             config.logging.enabled = False
         if args.log_file:
@@ -121,7 +173,11 @@ def main(argv: list[str] | None = None) -> int:
         log_path = configure_logging(config.logging, verbose=args.verbose)
         log = get_logger("cli")
         log.info("paper2epub %s: build start", __version__)
-        result = build_epub(config)
+        result = pipeline.run(
+            force=args.force,
+            from_step=args.from_step,
+            stop_after=args.stop_after,
+        )
     except (ConfigError, IngestError, BuildError, OSError) as exc:
         get_logger("cli").error("%s: %s", type(exc).__name__, exc)
         print(f"error: {exc}", file=sys.stderr)
