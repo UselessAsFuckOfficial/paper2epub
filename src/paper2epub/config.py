@@ -141,6 +141,7 @@ class AccessibilityConfig:
 class PipelineConfig:
     workdir: str = ""              # empty -> <output dir>/.paper2epub
     keep_artifacts: bool = True    # False removes the work dir after a full build
+    workers: int = 0               # 0 = serial; >1 overlaps file I/O
 
 
 @dataclass(slots=True)
@@ -312,6 +313,8 @@ def validate(config: EpubConfig) -> list[str]:
         problems.append(
             f"logging.level: expected one of {', '.join(sorted(LOG_LEVELS))}"
         )
+    if config.pipeline.workers < 0:
+        problems.append("pipeline.workers: expected 0 or more")
     if logs.max_bytes < 1024:
         problems.append("logging.max_bytes: expected at least 1024")
     if logs.backups < 1:

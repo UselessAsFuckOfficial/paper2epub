@@ -7,7 +7,7 @@ import pytest
 
 from paper2epub.builder import build_epub
 from paper2epub.cli import main
-from paper2epub.config import load_config
+from paper2epub.config import ConfigError, load_config
 from paper2epub.pipeline import BuildError, Pipeline, default_workdir
 from paper2epub.state import STEPS
 
@@ -105,13 +105,13 @@ def test_changing_a_config_option_only_reruns_the_affected_steps(local):
     pipeline.run()
 
     local.overlay.granularity = "block"
-    current = states(pipeline)
-    assert current["ingest"] == "done"
-    assert current["structure"] == "done"
-    assert current["audio"] == "done"
-    assert current["markup"] == "stale"
-    assert current["overlays"] == "pending"
-    assert current["package"] == "pending"
+    statuses = {status.name: status for status in pipeline.status()}
+    assert statuses["ingest"].state == "done"
+    assert statuses["structure"].state == "done"
+    assert statuses["audio"].state == "done"
+    assert statuses["markup"].state == "stale"
+    assert statuses["overlays"].state == "stale"
+    assert statuses["package"].state == "done"
 
 
 def test_missing_artifact_is_detected(local):
@@ -234,3 +234,92 @@ def test_cli_status_and_stop_after(local, root, tmp_path, capsys):
     capsys.readouterr()
     assert main(["status", *args]) == 0
     assert "all steps are done" in capsys.readouterr().out
+
+
+def test_a_heading_level_change_does_not_touch_audio(local, tmp_path):
+    pipeline = Pipeline(local)
+    pipeline.run()
+    audio = pipeline.workdir / "audio"
+    before = {path.name: path.stat().st_mtime_ns for path in audio.glob("*.m4a")}
+    assert len(before) == 2
+
+    path = tmp_path / "responses" / "response_0000.json"
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["metadata"]["headingLevel"] = 3
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+    assert states(pipeline)["ingest"] == "stale"
+    assert states(pipeline)["audio"] == "done"
+
+    pipeline.run()
+    after = {path.name: path.stat().st_mtime_ns for path in audio.glob("*.m4a")}
+    assert after == before
+
+
+def test_a_text_only_change_does_not_touch_audio(local, tmp_path):
+    pipeline = Pipeline(local)
+    pipeline.run()
+    before = {path.name: path.stat().st_mtime_ns for path in (pipeline.workdir / "audio").glob("*.m4a")}
+
+    path = tmp_path / "responses" / "response_0001.json"
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["metadata"]["rawContent"] = "Thomas A. Gifford"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+    pipeline.run()
+    after = {path.name: path.stat().st_mtime_ns for path in (pipeline.workdir / "audio").glob("*.m4a")}
+    assert after == before
+    assert states(pipeline)["audio"] == "done"
+
+
+def test_only_the_missing_clip_is_extracted_again(local):
+    pipeline = Pipeline(local)
+    pipeline.run()
+    clips = sorted((pipeline.workdir / "audio").glob("*.m4a"))
+    victim = clips[0]
+    victim.unlink()
+
+    pipeline.run(from_step="audio")
+    assert victim.is_file()
+    summary = pipeline.state.load()["audio"].summary
+    assert summary["clips"] == 2
+    assert summary["extracted"] == 1
+
+
+def test_reused_audio_is_not_decoded_twice(local, tmp_path):
+    pipeline = Pipeline(local)
+    pipeline.run()
+
+    source = json.loads((tmp_path / "responses" / "response_0001.json").read_text(encoding="utf-8"))
+    source["blockId"] = "copy-of-0001"
+    source["metadata"]["blockId"] = "copy-of-0001"
+    (tmp_path / "responses" / "response_0003.json").write_text(
+        json.dumps(source), encoding="utf-8"
+    )
+
+    pipeline.run()
+    summary = pipeline.state.load()["audio"].summary
+    assert summary["clips"] == 3
+    assert summary["files"] == 2  # same bytes -> one file
+    assert summary["extracted"] == 0
+
+
+def test_force_ignores_the_audio_cache(local):
+    pipeline = Pipeline(local)
+    pipeline.run()
+    pipeline.run(force=True)
+    assert pipeline.state.load()["audio"].summary["extracted"] == 2
+
+
+def test_parallel_and_serial_builds_are_identical(local):
+    serial = Pipeline(local, workers=1).run(force=True)
+    expected = serial.output.read_bytes()
+    parallel = Pipeline(local, workers=8).run(force=True)
+    assert parallel.output.read_bytes() == expected
+
+
+def test_negative_workers_are_rejected(tmp_path):
+    path = tmp_path / "empty.toml"
+    path.write_text("", encoding="utf-8")
+    with pytest.raises(ConfigError, match="pipeline.workers"):
+        load_config(path, overrides=["pipeline.workers=-1"])

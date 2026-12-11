@@ -58,6 +58,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     build.add_argument("--force", action="store_true", help="re-run every step")
     build.add_argument("--workdir", metavar="DIR", help="pipeline work directory")
+    build.add_argument(
+        "--workers",
+        type=int,
+        metavar="N",
+        help="worker threads for the independent parts (0 = serial)",
+    )
 
     dump = commands.add_parser("config", help="print the effective configuration as JSON")
     _add_config_options(dump)
@@ -163,7 +169,11 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "config":
             print(json.dumps(config.to_mapping(), indent=2, ensure_ascii=False))
             return 0
-        pipeline = Pipeline(config, workdir=getattr(args, "workdir", None))
+        pipeline = Pipeline(
+            config,
+            workdir=getattr(args, "workdir", None),
+            workers=getattr(args, "workers", None),
+        )
         if args.command == "status":
             return _print_status(pipeline, config)
         if args.no_log:

@@ -166,19 +166,49 @@ next: markup - run `paper2epub build` to continue
 ```
 
 A step counts as `done` only while its inputs are unchanged. Each checkpoint
-stores the hash of the config keys it reads plus the artifacts it consumes, so:
+fingerprints just the fields it consumes rather than the whole upstream file, so
+a change re-runs the smallest set of steps:
 
-- editing a `response_*.json` makes `ingest` `stale` and everything after it
-  `pending`;
-- changing `overlay.granularity` re-runs `markup`, `overlays` and `package` but
-  keeps `ingest`, `structure` and `audio`;
-- deleting an artifact reports `missing`, deleting only the `.epub` re-runs
+| edit | re-runs |
+| --- | --- |
+| a block's text or heading level | `ingest`, `structure`, `markup`, `overlays`, `package` |
+| a block's audio | `ingest`, `audio`, `overlays`, `package` - and only the changed clip is decoded |
+| `overlay.granularity` | `markup`, `overlays`, `package` |
+| `packaging.compression_level` | `package` |
+
+Audio files are content-addressed (`audio/<sha256[:16]>.m4a`), so the same bytes
+are stored once and never rewritten. Editing the text around a clip leaves the
+file untouched, two blocks with identical audio share a file, and the audio step
+reuses whatever is already on disk instead of decoding it again.
+
+A build re-checks every step after its predecessors have run, so a step reported
+as `done` by `status` may still re-run if an earlier step turns out to produce
+different output. The decision is made on the artifacts, not on the order.
+
+- deleting an artifact reports `missing`; deleting only the `.epub` re-runs
   `package`;
 - a crash or error is recorded as `failed` with its message, and the next build
   retries that step.
 
 `[pipeline] workdir` puts the checkpoints elsewhere; `keep_artifacts = false`
 deletes them after a successful build.
+
+### Parallelism
+
+`[pipeline] workers` (or `--workers`) fans the per-document rendering and the
+per-clip extraction out to a `ThreadPoolExecutor`. It defaults to `0`, serial,
+because threads do not pay for this workload on a local disk:
+
+| workload | 1 worker | 4 workers | 8 workers |
+| --- | --- | --- | --- |
+| render 60 documents | 73 ms | 77 ms | 79 ms |
+| extract 120 clips x 150 KB | 184 ms | 175 ms | 177 ms |
+
+Rendering is CPU-bound Python, so the GIL cancels any gain; extraction is only
+just I/O-bound enough to break even. Raise `workers` when the work directory is
+on slow or network storage, where overlapping writes do help. The output is
+identical either way: results are collected in input order and clips are
+content-addressed.
 
 ## Progress log
 

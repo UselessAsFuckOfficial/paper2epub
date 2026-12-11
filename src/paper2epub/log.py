@@ -47,11 +47,9 @@ def configure_logging(
 
     level = logging.DEBUG if verbose else getattr(logging, config.level.strip().upper())
     _root.setLevel(level)
-    if not config.enabled:
-        return None
 
     path: Path | None = None
-    if config.file.strip():
+    if config.enabled and config.file.strip():
         path = Path(config.file).resolve()
         path.parent.mkdir(parents=True, exist_ok=True)
         file_handler = logging.handlers.RotatingFileHandler(
@@ -65,6 +63,8 @@ def configure_logging(
         _root.addHandler(file_handler)
 
     show_console = (config.console or verbose) if console is None else console
+    if verbose:
+        show_console = True
     if show_console:
         stream_handler = logging.StreamHandler(sys.stderr)
         stream_handler.setLevel(level)

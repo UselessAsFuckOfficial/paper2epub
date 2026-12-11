@@ -35,6 +35,7 @@ def block_to_dict(block: Block) -> dict[str, Any]:
         audio = {
             "media_type": block.audio.media_type,
             "duration": block.audio.duration,
+            "sha256": hashlib.sha256(block.audio.data).hexdigest(),
             "data": base64.b64encode(block.audio.data).decode("ascii"),
         }
     return {

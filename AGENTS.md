@@ -16,6 +16,7 @@ with Media Overlay (read-aloud) audio. Standard library only; `PyYAML` is option
 - `src/paper2epub/builder.py` — public `build_epub()` entry point (delegates to the pipeline)
 - `src/paper2epub/pipeline.py` — the six resumable steps, status and fingerprinting
 - `src/paper2epub/state.py` — step records, input hashes, artifact (de)serialisation
+- `src/paper2epub/parallel.py` — optional thread pool (`pipeline.workers`), order preserving
 - `src/paper2epub/log.py` — rotating file logging (`configure_logging`, `get_logger`)
 - `config/sample.epub.toml` — the committed config (a local `config/epub.toml` is git-ignored)
 - `responses/` — sample input (3 blocks)
@@ -30,8 +31,14 @@ with Media Overlay (read-aloud) audio. Standard library only; `PyYAML` is option
   fixed ZIP timestamps when `packaging.reproducible` is true.
 - Steps must stay restartable: read upstream artifacts from the work directory,
   write your own, and never depend on in-memory state from a previous step. When
-  you add a config option, add it to the owning step's `STEP_CONFIG` entry so a
-  change invalidates the right checkpoints.
+  you add a config option, add it to the owning step's `STEP_CONFIG` entry, and
+  if a step reads new block fields, add them to `STEP_BLOCK_FIELDS`. Fingerprint
+  what a step consumes, never a whole upstream artifact, or unrelated edits will
+  invalidate expensive work (that bug once re-extracted every clip when only a
+  heading level changed).
+- Audio is content-addressed and cached by sha256 in `audio/manifest.json`; never
+  regenerate a clip that is already on disk, and never key the cache by block id
+  (ids survive content edits).
 
 ## Commands
 ```bash

@@ -154,3 +154,11 @@ def test_cli_no_log_creates_no_file(root, tmp_path, monkeypatch):
 
     assert code == 0
     assert not (tmp_path / "logs").exists()
+
+
+def test_verbose_console_survives_no_log(tmp_path, capsys):
+    path = tmp_path / "build.log"
+    assert configure_logging(LogConfig(enabled=False, file=str(path)), verbose=True) is None
+    get_logger("test").info("visible on the terminal")
+    assert "visible on the terminal" in capsys.readouterr().err
+    assert not path.exists()
