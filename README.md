@@ -126,6 +126,38 @@ Generated details worth knowing:
   `accessibilityHazard`, …) is emitted by default;
 - block ids are sanitised into valid XML ids (`blk-<blockId>`).
 
+## Helper manifest
+
+If Paper2Audio also writes a compact index next to the responses, drop it in as
+`manifest.json` (or point `input.manifest` at it; `input.manifest = "none"`
+ignores it). It is authoritative for block order, text and heading level, and it
+may list blocks that have no response at all - those are rendered without
+narration:
+
+```json
+{
+  "schemaVersion": 1,
+  "baseId": "1a35ca6c...",
+  "blocks": [
+    {"id": "6023575e...", "index": 0, "type": "main_title",
+     "content": "The Assassini", "rawContent": "The Assassini",
+     "page": 1, "headingLevel": 1, "noAudio": false},
+    {"id": "4c83bd5b...", "index": 3, "type": "text",
+     "content": "Dedication", "rawContent": "Dedication", "page": 1, "noAudio": false}
+  ]
+}
+```
+
+- `content` is used when `structure.text_source` is not `raw`; `rawContent` when
+  it is; `transcript` keeps the response's transcript (the manifest has none).
+- `headingLevel` (1-6) overrides the response, so a level can be corrected
+  without touching the audio - the database and the clip index stay untouched.
+- `noAudio: true` drops the clip and renders the block as plain text.
+- blocks in the manifest without a response are rendered text-only; responses
+  missing from the manifest are appended at the end with a warning.
+- a bad `schemaVersion`, a missing `id` or a duplicate `id` is an error, not a
+  silent skip. Editing the manifest marks `ingest` stale.
+
 ## Resumable builds
 
 The build is six steps, and each one checkpoints its output in a work directory
@@ -135,12 +167,21 @@ the first step that is not finished.
 
 | # | step | reads | writes |
 | --- | --- | --- | --- |
-| 1 | `ingest` | `responses/*.json` | `blocks.json` |
-| 2 | `structure` | `blocks.json` | `documents.json` |
-| 3 | `audio` | blocks + documents | `audio/*.m4a`, `audio/manifest.json` |
+| 1 | `ingest` | `responses/*.json` (+ `manifest.json`) | `blocks.db` |
+| 2 | `structure` | `blocks.db` | `documents.json` |
+| 3 | `audio` | blocks + documents | `audio.json` (clip index) |
 | 4 | `markup` | blocks + documents | `OEBPS/text/*.xhtml`, `nav.xhtml`, `book.css` |
-| 5 | `overlays` | + audio manifest | `OEBPS/overlays/*.smil`, `overlays.json` |
-| 6 | `package` | `OEBPS` + manifests | the finished `.epub` |
+| 5 | `overlays` | + clip index | `OEBPS/overlays/*.smil`, `overlays.json` |
+| 6 | `package` | `OEBPS` + clip index | the finished `.epub` |
+
+Everything the responses contained lands in one SQLite file, `blocks.db`: block
+text, word timings and the clip bytes themselves. Clips are keyed by `sha256`,
+so identical audio is stored once, the packaging step reads the bytes straight
+out of the database, and the work directory stays small - no directory of
+hundreds of audio files, no copy of the audio inside a JSON blob. A 600-clip
+book (174 MB of responses) builds in 1.3 s instead of 2.5 s, peaks at 124 MB of
+memory instead of 382 MB, and occupies 75 MB in 9 files instead of 174 MB in
+609. `sqlite3 blocks.db` is a fine way to poke at a build.
 
 ```bash
 paper2epub status                     # what is done, stale, pending or failed
@@ -155,7 +196,7 @@ paper2epub build --force              # ignore every checkpoint
 ```
 work dir: dist/.paper2epub
 step       state       time  artifacts
-ingest     done       0.02s  blocks.json
+ingest     done       0.02s  blocks.db
 structure  done       0.00s  documents.json
 audio      done       0.03s  audio
 markup     pending        -  -
@@ -273,7 +314,8 @@ rebuilds.
 
 ## Limits
 
-- One block per response file; the `responses/` glob is the only input.
+- One block per response file; `responses/` is the input (plus an optional
+  `manifest.json`, see below).
 - Text is taken verbatim from `rawContent`/`transcript` (XML-escaped, never interpreted
   as markup).
 - Media overlays are word- or block-granular; nested `par` escalation is not emitted.

@@ -11,6 +11,7 @@
 # ---------------------------------------------------------------------------
 [input]
 directory = "responses"        # folder holding the response files
+manifest = ""                  # empty -> <directory>/manifest.json when present
 pattern = "response_*.json"    # glob for the files, read in name order
 
 

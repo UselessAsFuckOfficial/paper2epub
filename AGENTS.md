@@ -15,6 +15,8 @@ with Media Overlay (read-aloud) audio. Standard library only; `PyYAML` is option
 - `src/paper2epub/package.py` — OPF, container.xml, ZIP writing
 - `src/paper2epub/builder.py` — public `build_epub()` entry point (delegates to the pipeline)
 - `src/paper2epub/pipeline.py` — the six resumable steps, status and fingerprinting
+- `src/paper2epub/store.py` — SQLite (`blocks.db`) holding blocks and clip bytes
+- `src/paper2epub/manifest.py` — optional `manifest.json` (order, text, headings)
 - `src/paper2epub/state.py` — step records, input hashes, artifact (de)serialisation
 - `src/paper2epub/parallel.py` — optional thread pool (`pipeline.workers`), order preserving
 - `src/paper2epub/log.py` — rotating file logging (`configure_logging`, `get_logger`)
@@ -36,9 +38,12 @@ with Media Overlay (read-aloud) audio. Standard library only; `PyYAML` is option
   what a step consumes, never a whole upstream artifact, or unrelated edits will
   invalidate expensive work (that bug once re-extracted every clip when only a
   heading level changed).
-- Audio is content-addressed and cached by sha256 in `audio/manifest.json`; never
-  regenerate a clip that is already on disk, and never key the cache by block id
-  (ids survive content edits).
+- Audio lives in the `clips` table, keyed by sha256; never key a clip by block id
+  (ids survive content edits) and never materialise `audio/` files again - the
+  packaging step streams blobs from the database into the zip.
+- Steps fingerprint blocks with SQL column projections (`STEP_BLOCK_FIELDS`), not
+  by hashing `blocks.db` (it contains the clips, so its bytes change for reasons
+  that have nothing to do with a step's inputs).
 
 ## Commands
 ```bash

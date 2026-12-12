@@ -26,6 +26,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from . import manifest as manifests
 from ._version import __version__
 from .audio import AudioAsset, AudioStore, clip_filename
 from .config import EpubConfig
@@ -123,7 +124,7 @@ STEP_INPUTS: dict[str, tuple[str, ...]] = {
     "package": ("documents.json", "audio.json", "overlays.json", OEBPS),
 }
 
-# Which fields of blocks.json each step actually reads. Hashing only these keeps
+# Which block columns each step actually reads. Hashing only these keeps
 # an edit to (say) a heading level from invalidating the audio step.
 STEP_BLOCK_FIELDS: dict[str, tuple[str, ...]] = {
     "structure": ("id", "kind", "text", "transcript", "page", "block_order", "heading_level"),
@@ -499,9 +500,7 @@ class Pipeline:
         for path in sorted(item for item in root.rglob("*") if item.is_file()):
             entries[f"{OEBPS}/{path.relative_to(root).as_posix()}"] = path.read_bytes()
         store = self.store()
-        unique_clips = sorted(
-            {clip["href"]: clip for clip in clips}.values(), key=lambda c: c["href"]
-        )
+        unique_clips = list({clip["href"]: clip for clip in clips}.values())
         for clip in unique_clips:
             data = store.clip_bytes(clip["sha256"])
             if data is None:
@@ -696,6 +695,15 @@ class Pipeline:
     def _responses_hash(self) -> str:
         directory = Path(self.config.input.directory)
         digest = hashlib.sha256()
+        try:
+            manifest = manifests.resolve(self.config)
+        except manifests.ManifestError:
+            manifest = None
+        if manifest is not None:
+            digest.update(manifest.name.encode("utf-8"))
+            digest.update(b"\0")
+            digest.update(hash_file(manifest).encode("ascii"))
+            digest.update(b"\0")
         if directory.is_dir():
             paths = sorted(
                 path

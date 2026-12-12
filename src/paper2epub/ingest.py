@@ -6,6 +6,7 @@ import json
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from . import manifest as manifests
 from .audio import probe_duration
 from .config import EpubConfig
 from .log import get_logger
@@ -75,7 +76,17 @@ def load_blocks(config: EpubConfig) -> LoadReport:
     if not blocks:
         raise IngestError(f"{directory}: no usable blocks found")
 
-    blocks.sort(key=lambda block: (block.page, block.order))
+    try:
+        path = manifests.resolve(config)
+        index = manifests.load(path) if path is not None else None
+    except manifests.ManifestError as exc:
+        raise IngestError(str(exc)) from exc
+
+    if index is None:
+        blocks.sort(key=lambda block: (block.page, block.order))
+    else:
+        blocks = _apply_manifest(blocks, index, config, warnings)
+        log.info("manifest: %d block(s) from %s", len(index.blocks), index.path)
     log.info(
         "blocks: %d usable from %d file(s), %d warning(s)",
         len(blocks),
@@ -103,3 +114,68 @@ def _resolve_duration(block: Block, config: EpubConfig, warnings: list[str]) -> 
         )
         duration = 0.0
     return replace(block, audio=clip.with_duration(duration or None))
+
+
+def _apply_manifest(
+    blocks: list[Block],
+    index: manifests.Manifest,
+    config: EpubConfig,
+    warnings: list[str],
+) -> list[Block]:
+    """Order blocks by the manifest and fill in what it knows."""
+    remaining = {block.id: block for block in blocks}
+    ordered: list[Block] = []
+
+    for entry in index.blocks:
+        block = remaining.pop(entry.id, None)
+        if block is None:
+            warnings.append(
+                f"{index.path.name}: block {entry.id} has no response, rendered without audio"
+            )
+            ordered.append(_from_manifest(entry, config))
+            continue
+        ordered.append(_merge(entry, block, config))
+
+    for block in sorted(remaining.values(), key=lambda item: (item.page, item.order)):
+        warnings.append(
+            f"{block.source}: block {block.id} is missing from the manifest, "
+            f"appended at the end"
+        )
+        ordered.append(block)
+    return ordered
+
+
+def _merge(entry: manifests.ManifestBlock, block: Block, config: EpubConfig) -> Block:
+    text = block.text
+    if config.structure.text_source != "transcript":
+        text = manifests.text_for(entry, config.structure.text_source) or block.text
+    return replace(
+        block,
+        kind=entry.kind or block.kind,
+        text=text,
+        page=entry.page or block.page,
+        order=entry.index,
+        heading_level=(
+            entry.heading_level
+            if entry.heading_level is not None
+            else block.heading_level
+        ),
+        audio=None if entry.no_audio else block.audio,
+    )
+
+
+def _from_manifest(entry: manifests.ManifestBlock, config: EpubConfig) -> Block:
+    return Block(
+        id=entry.id,
+        kind=entry.kind,
+        text=manifests.text_for(entry, config.structure.text_source),
+        transcript="",
+        page=entry.page,
+        order=entry.index,
+        start=0.0,
+        duration=0.0,
+        words=(),
+        heading_level=entry.heading_level,
+        audio=None,
+        source="manifest.json",
+    )

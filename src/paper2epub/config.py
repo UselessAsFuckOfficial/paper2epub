@@ -54,6 +54,7 @@ class ConfigError(ValueError):
 class InputConfig:
     directory: str = "responses"
     pattern: str = "response_*.json"
+    manifest: str = ""             # empty -> <directory>/manifest.json when present
 
 
 @dataclass(slots=True)
