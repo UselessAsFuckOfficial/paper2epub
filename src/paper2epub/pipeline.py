@@ -145,10 +145,12 @@ STEP_ARTIFACTS: dict[str, tuple[str, ...]] = {
 
 
 def default_workdir(config: EpubConfig) -> Path:
-    """``pipeline.workdir`` when set, else ``<output dir>/.paper2epub``."""
+    """``pipeline.workdir`` when set, else ``<cache_dir or output dir>/.paper2epub``."""
     if config.pipeline.workdir.strip():
-        return Path(config.pipeline.workdir)
-    return Path(config.packaging.output).parent / ".paper2epub"
+        return Path(config.pipeline.workdir).expanduser()
+    base = config.pipeline.cache_dir.strip()
+    parent = Path(base).expanduser() if base else Path(config.packaging.output).parent
+    return parent / ".paper2epub"
 
 
 class Pipeline:

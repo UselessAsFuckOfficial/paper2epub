@@ -139,7 +139,8 @@ class AccessibilityConfig:
 
 @dataclass(slots=True)
 class PipelineConfig:
-    workdir: str = ""              # empty -> <output dir>/.paper2epub
+    workdir: str = ""              # exact work dir; wins over cache_dir
+    cache_dir: str = ""            # base for the default ".paper2epub"
     keep_artifacts: bool = True    # False removes the work dir after a full build
     workers: int = 0               # 0 = serial; >1 overlaps file I/O
 

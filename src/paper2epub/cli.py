@@ -59,6 +59,11 @@ def build_parser() -> argparse.ArgumentParser:
     build.add_argument("--force", action="store_true", help="re-run every step")
     build.add_argument("--workdir", metavar="DIR", help="pipeline work directory")
     build.add_argument(
+        "--cache-dir",
+        metavar="DIR",
+        help="where the default .paper2epub cache directory is created",
+    )
+    build.add_argument(
         "--workers",
         type=int,
         metavar="N",
@@ -73,6 +78,11 @@ def build_parser() -> argparse.ArgumentParser:
     status.add_argument("-o", "--output", metavar="PATH", help="output .epub path")
     status.add_argument("-r", "--responses", metavar="DIR", help="directory with response files")
     status.add_argument("--workdir", metavar="DIR", help="pipeline work directory")
+    status.add_argument(
+        "--cache-dir",
+        metavar="DIR",
+        help="where the default .paper2epub cache directory is created",
+    )
     return parser
 
 
@@ -107,6 +117,8 @@ def _collect_overrides(args: argparse.Namespace) -> list[str]:
         overrides.append("overlay.enabled=false")
     if getattr(args, "granularity", None):
         overrides.append(f"overlay.granularity={json.dumps(args.granularity)}")
+    if getattr(args, "cache_dir", None):
+        overrides.append(f"pipeline.cache_dir={json.dumps(args.cache_dir)}")
     return overrides
 
 

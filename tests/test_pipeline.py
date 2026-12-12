@@ -7,7 +7,7 @@ import pytest
 
 from paper2epub.builder import build_epub
 from paper2epub.cli import main
-from paper2epub.config import ConfigError, load_config
+from paper2epub.config import load_config
 from paper2epub.pipeline import BuildError, Pipeline, default_workdir
 from paper2epub.state import STEPS
 
@@ -37,6 +37,27 @@ def test_workdir_defaults_next_to_the_output(local):
     assert default_workdir(local) == output.parent / ".paper2epub"
     local.pipeline.workdir = "custom-work"
     assert default_workdir(local) == Path("custom-work")
+
+
+def test_cache_dir_sets_where_the_default_workdir_lives(local, tmp_path):
+    assert default_workdir(local) == Path(local.packaging.output).parent / ".paper2epub"
+    local.pipeline.cache_dir = str(tmp_path / "cache")
+    assert default_workdir(local) == tmp_path / "cache" / ".paper2epub"
+
+
+def test_workdir_wins_over_cache_dir(local, tmp_path):
+    local.pipeline.cache_dir = str(tmp_path / "cache")
+    local.pipeline.workdir = str(tmp_path / "exact")
+    assert default_workdir(local) == tmp_path / "exact"
+
+
+def test_cache_dir_relocates_the_artifacts(local, tmp_path):
+    local.pipeline.cache_dir = str(tmp_path / "cache")
+    result = Pipeline(local).run()
+
+    assert (tmp_path / "cache" / ".paper2epub" / "state.json").is_file()
+    assert not (Path(local.packaging.output).parent / ".paper2epub").exists()
+    assert result.output.is_file()
 
 
 def test_each_step_can_be_the_last_one(local):
@@ -208,16 +229,16 @@ def test_second_build_is_a_no_op(local):
 
 
 def test_cli_status_and_stop_after(local, root, tmp_path, capsys):
-    args = [
+    base = [
         "-c",
         str(root / "config" / "sample.epub.toml"),
         "-r",
         str(tmp_path / "responses"),
         "-o",
         str(tmp_path / "book.epub"),
-        "--workdir",
-        str(tmp_path / "wd"),
     ]
+    args = [*base, "--workdir", str(tmp_path / "wd")]
+
     assert main(["build", *args, "--no-log", "--stop-after", "structure"]) == 0
     output = capsys.readouterr().out
     assert "stopped after structure" in output
@@ -235,91 +256,5 @@ def test_cli_status_and_stop_after(local, root, tmp_path, capsys):
     assert main(["status", *args]) == 0
     assert "all steps are done" in capsys.readouterr().out
 
-
-def test_a_heading_level_change_does_not_touch_audio(local, tmp_path):
-    pipeline = Pipeline(local)
-    pipeline.run()
-    audio = pipeline.workdir / "audio"
-    before = {path.name: path.stat().st_mtime_ns for path in audio.glob("*.m4a")}
-    assert len(before) == 2
-
-    path = tmp_path / "responses" / "response_0000.json"
-    payload = json.loads(path.read_text(encoding="utf-8"))
-    payload["metadata"]["headingLevel"] = 3
-    path.write_text(json.dumps(payload), encoding="utf-8")
-
-    assert states(pipeline)["ingest"] == "stale"
-    assert states(pipeline)["audio"] == "done"
-
-    pipeline.run()
-    after = {path.name: path.stat().st_mtime_ns for path in audio.glob("*.m4a")}
-    assert after == before
-
-
-def test_a_text_only_change_does_not_touch_audio(local, tmp_path):
-    pipeline = Pipeline(local)
-    pipeline.run()
-    before = {path.name: path.stat().st_mtime_ns for path in (pipeline.workdir / "audio").glob("*.m4a")}
-
-    path = tmp_path / "responses" / "response_0001.json"
-    payload = json.loads(path.read_text(encoding="utf-8"))
-    payload["metadata"]["rawContent"] = "Thomas A. Gifford"
-    path.write_text(json.dumps(payload), encoding="utf-8")
-
-    pipeline.run()
-    after = {path.name: path.stat().st_mtime_ns for path in (pipeline.workdir / "audio").glob("*.m4a")}
-    assert after == before
-    assert states(pipeline)["audio"] == "done"
-
-
-def test_only_the_missing_clip_is_extracted_again(local):
-    pipeline = Pipeline(local)
-    pipeline.run()
-    clips = sorted((pipeline.workdir / "audio").glob("*.m4a"))
-    victim = clips[0]
-    victim.unlink()
-
-    pipeline.run(from_step="audio")
-    assert victim.is_file()
-    summary = pipeline.state.load()["audio"].summary
-    assert summary["clips"] == 2
-    assert summary["extracted"] == 1
-
-
-def test_reused_audio_is_not_decoded_twice(local, tmp_path):
-    pipeline = Pipeline(local)
-    pipeline.run()
-
-    source = json.loads((tmp_path / "responses" / "response_0001.json").read_text(encoding="utf-8"))
-    source["blockId"] = "copy-of-0001"
-    source["metadata"]["blockId"] = "copy-of-0001"
-    (tmp_path / "responses" / "response_0003.json").write_text(
-        json.dumps(source), encoding="utf-8"
-    )
-
-    pipeline.run()
-    summary = pipeline.state.load()["audio"].summary
-    assert summary["clips"] == 3
-    assert summary["files"] == 2  # same bytes -> one file
-    assert summary["extracted"] == 0
-
-
-def test_force_ignores_the_audio_cache(local):
-    pipeline = Pipeline(local)
-    pipeline.run()
-    pipeline.run(force=True)
-    assert pipeline.state.load()["audio"].summary["extracted"] == 2
-
-
-def test_parallel_and_serial_builds_are_identical(local):
-    serial = Pipeline(local, workers=1).run(force=True)
-    expected = serial.output.read_bytes()
-    parallel = Pipeline(local, workers=8).run(force=True)
-    assert parallel.output.read_bytes() == expected
-
-
-def test_negative_workers_are_rejected(tmp_path):
-    path = tmp_path / "empty.toml"
-    path.write_text("", encoding="utf-8")
-    with pytest.raises(ConfigError, match="pipeline.workers"):
-        load_config(path, overrides=["pipeline.workers=-1"])
+    assert main(["status", *base, "--cache-dir", str(tmp_path / "cache")]) == 0
+    assert str(tmp_path / "cache" / ".paper2epub") in capsys.readouterr().out

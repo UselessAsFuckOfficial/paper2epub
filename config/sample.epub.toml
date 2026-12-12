@@ -145,6 +145,7 @@ console = false                # mirror to stderr (--verbose always does)
 # and continued later; `paper2epub status` shows what is already done.
 # ---------------------------------------------------------------------------
 [pipeline]
-workdir = ""                   # empty -> <output dir>/.paper2epub
+workdir = ""                   # exact work dir; wins over cache_dir
+cache_dir = ""                 # where the default .paper2epub lives; empty -> output dir
 keep_artifacts = true          # false deletes the work dir after a full build
 workers = 0                    # 0 = serial; try 2-4 on slow or network storage

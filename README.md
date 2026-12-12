@@ -80,7 +80,7 @@ Three ways to change a value, in increasing precedence:
 | `[packaging]` | output path, EPUB version, compression level, which extensions are stored uncompressed, reproducibility |
 | `[style]` | typography knobs for the built-in stylesheet, or a complete replacement CSS file |
 | `[accessibility]` | schema.org accessibility metadata and summary |
-| `[pipeline]` | work directory for the resumable build steps |
+| `[pipeline]` | work directory, cache location, worker threads |
 | `[logging]` | progress log: file, level, rotation size and backup count |
 
 A few notes on the less obvious ones:
@@ -190,8 +190,10 @@ different output. The decision is made on the artifacts, not on the order.
 - a crash or error is recorded as `failed` with its message, and the next build
   retries that step.
 
-`[pipeline] workdir` puts the checkpoints elsewhere; `keep_artifacts = false`
-deletes them after a successful build.
+`[pipeline] workdir` puts the checkpoints at an exact path; `cache_dir` only
+moves the default `.paper2epub` directory (`cache_dir = "~/.cache/books"` gives
+`~/.cache/books/.paper2epub`, and `workdir` still wins if both are set);
+`keep_artifacts = false` deletes them after a successful build.
 
 ### Parallelism
 
