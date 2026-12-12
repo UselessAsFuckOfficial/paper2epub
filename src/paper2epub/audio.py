@@ -104,6 +104,13 @@ def probe_duration(data: bytes) -> float | None:
     return None
 
 
+def clip_filename(
+    digest: str, media_type: str, extensions: dict[str, str] | None = None
+) -> str:
+    """Content-addressed file name for a clip."""
+    return f"{digest[:16]}{(extensions or {}).get(media_type) or '.bin'}"
+
+
 @dataclass(frozen=True, slots=True)
 class AudioAsset:
     filename: str
@@ -111,6 +118,7 @@ class AudioAsset:
     media_type: str
     data: bytes
     duration: float
+    digest: str = ""
 
 
 class AudioStore:
@@ -130,14 +138,14 @@ class AudioStore:
             return self._assets[digest]
 
         media_type = sniff_media_type(clip.data, clip.media_type)
-        extension = self.extensions.get(media_type) or ".bin"
-        filename = f"{digest[:16]}{extension}"
+        filename = clip_filename(digest, media_type, self.extensions)
         asset = AudioAsset(
             filename=filename,
             href=f"{self.directory}/{filename}",
             media_type=media_type,
             data=clip.data,
             duration=clip.duration or probe_duration(clip.data) or 0.0,
+            digest=digest,
         )
         self._assets[digest] = asset
         return asset

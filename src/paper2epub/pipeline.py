@@ -5,11 +5,11 @@ records the hash of its inputs in ``state.json``. A later run skips every step
 whose inputs are unchanged, so a build can be interrupted after any step and
 resumed at the next one::
 
-    ingest     responses/*.json        -> blocks.json
-    structure  blocks.json             -> documents.json
-    audio      blocks + documents      -> audio/*.m4a, audio/manifest.json
+    ingest     responses/*.json        -> blocks.db (text, word timings, clip bytes)
+    structure  blocks.db               -> documents.json
+    audio      blocks + documents      -> audio.json (clip index, bytes stay in the db)
     markup     blocks + documents      -> OEBPS/text/*.xhtml, nav.xhtml, book.css
-    overlays   + audio manifest        -> OEBPS/overlays/*.smil, overlays.json
+    overlays   + audio index           -> OEBPS/overlays/*.smil, overlays.json
     package    OEBPS + manifests       -> the finished .epub
 """
 
@@ -18,9 +18,7 @@ from __future__ import annotations
 import hashlib
 import json
 import mimetypes
-import os
 import shutil
-import threading
 import time
 import uuid
 from dataclasses import asdict, dataclass, replace
@@ -29,12 +27,12 @@ from pathlib import Path
 from typing import Any
 
 from ._version import __version__
-from .audio import AudioAsset, AudioStore
+from .audio import AudioAsset, AudioStore, clip_filename
 from .config import EpubConfig
 from .ingest import load_blocks
 from .log import get_logger
 from .markup import render_document, render_navigation, render_stylesheet
-from .models import Block, Publication
+from .models import AudioClip, Block, Publication
 from .overlays import build_pars, render_smil
 from .package import (
     CONTAINER_XML,
@@ -50,8 +48,6 @@ from .state import (
     STEPS,
     StateFile,
     StepRecord,
-    block_from_dict,
-    block_to_dict,
     document_from_dict,
     document_to_dict,
     hash_file,
@@ -59,9 +55,11 @@ from .state import (
     read_json,
     write_json,
 )
+from .store import BlockStore
 from .structure import Document, build_documents, resolve_role
 
 OEBPS = "OEBPS"
+DB_NAME = "blocks.db"
 
 log = get_logger("pipeline")
 
@@ -118,26 +116,26 @@ STEP_CONFIG: dict[str, tuple[str, ...]] = {
 # Upstream artifacts a step depends on, relative to the work directory.
 STEP_INPUTS: dict[str, tuple[str, ...]] = {
     "ingest": (),
-    "structure": ("blocks.json",),
-    "audio": ("blocks.json", "documents.json"),
-    "markup": ("blocks.json", "documents.json"),
-    "overlays": ("blocks.json", "documents.json", "audio/manifest.json"),
-    "package": ("documents.json", "audio/manifest.json", "overlays.json", OEBPS),
+    "structure": (),
+    "audio": ("documents.json",),
+    "markup": ("documents.json",),
+    "overlays": ("documents.json", "audio.json"),
+    "package": ("documents.json", "audio.json", "overlays.json", OEBPS),
 }
 
 # Which fields of blocks.json each step actually reads. Hashing only these keeps
 # an edit to (say) a heading level from invalidating the audio step.
 STEP_BLOCK_FIELDS: dict[str, tuple[str, ...]] = {
-    "structure": ("id", "kind", "text", "transcript", "page", "order", "heading_level"),
+    "structure": ("id", "kind", "text", "transcript", "page", "block_order", "heading_level"),
     "audio": (),  # special-cased: clip ids and content hashes only
-    "markup": ("id", "kind", "text", "words", "heading_level", "page", "order"),
+    "markup": ("id", "kind", "text", "words", "heading_level", "page", "block_order"),
     "overlays": ("id", "words"),
 }
 
 STEP_ARTIFACTS: dict[str, tuple[str, ...]] = {
-    "ingest": ("blocks.json",),
+    "ingest": (DB_NAME,),
     "structure": ("documents.json",),
-    "audio": (),
+    "audio": ("audio.json",),
     "markup": (f"{OEBPS}/text", f"{OEBPS}/styles", f"{OEBPS}/nav.xhtml"),
     "overlays": ("overlays.json", f"{OEBPS}/overlays"),
     "package": (),
@@ -166,7 +164,6 @@ class Pipeline:
         self.state = StateFile(self.workdir / "state.json")
         self.workers = config.pipeline.workers if workers is None else workers
         self._force = False
-        self._payload_cache: tuple[tuple[int, int], dict[str, Any]] | None = None
 
     # -- inspection ---------------------------------------------------------
 
@@ -317,13 +314,46 @@ class Pipeline:
 
     def _step_ingest(self) -> tuple[dict[str, Any], list[str]]:
         report = load_blocks(self.config)
-        write_json(
-            self.workdir / "blocks.json",
-            {"version": STATE_VERSION, "blocks": [block_to_dict(b) for b in report.blocks]},
+        resolver = AudioStore(
+            self.config.audio.directory, extensions=self.config.audio.extensions
+        )
+        clips: dict[str, AudioAsset] = {}
+        blocks: list[Block] = []
+        for block in report.blocks:
+            if block.audio is None:
+                blocks.append(block)
+                continue
+            asset = resolver.add(block.audio)
+            clips[asset.digest] = asset
+            blocks.append(
+                replace(
+                    block,
+                    audio=AudioClip(
+                        data=b"",
+                        media_type=asset.media_type,
+                        duration=asset.duration,
+                        sha256=asset.digest,
+                    ),
+                )
+            )
+
+        store = self.store()
+        store.write(blocks, clips, source=self.config.input.directory)
+        summary = store.summary()
+        log.info(
+            "ingest: %d block(s), %d clip(s), %.1f MB stored",
+            summary["blocks"],
+            summary["clips"],
+            summary["bytes"] / 1e6,
         )
         return (
-            {"blocks": len(report.blocks), "warnings": list(report.warnings)},
-            ["blocks.json"],
+            {
+                "blocks": summary["blocks"],
+                "clips": summary["clips"],
+                "bytes": summary["bytes"],
+                "warnings": list(report.warnings),
+            },
+            [DB_NAME],
         )
 
     def _step_structure(self) -> tuple[dict[str, Any], list[str]]:
@@ -344,52 +374,34 @@ class Pipeline:
         return {"documents": len(documents)}, ["documents.json"]
 
     def _step_audio(self) -> tuple[dict[str, Any], list[str]]:
-        payload = self._blocks_payload()
         rendered = self.rendered_ids()
-        cache = {} if self._force else self._audio_cache()
-
-        wanted = (
-            [
-                entry
-                for entry in payload["blocks"]
-                if entry.get("audio") and entry["id"] in rendered
-            ]
-            if self.config.overlay.enabled
-            else []
-        )
-        pending = [
-            entry
-            for entry in wanted
-            if entry["audio"]["sha256"] not in cache
-            or not (self.workdir / cache[entry["audio"]["sha256"]]["href"]).is_file()
-        ]
-        log.info(
-            "audio: %d clip(s), %d reused, %d to extract",
-            len(wanted),
-            len(wanted) - len(pending),
-            len(pending),
-        )
-        extracted = dict(map_parallel(self._extract_clip, pending, workers=self.workers))
+        store = self.store()
+        sizes = {row[0]: row[3] for row in store.clips()}
+        directory = self.config.audio.directory.strip("/") or "audio"
 
         clips: list[dict[str, Any]] = []
-        for entry in wanted:
-            sha = entry["audio"]["sha256"]
-            info = cache.get(sha) or extracted[sha]
-            clips.append(
-                {
-                    "block": entry["id"],
-                    "href": info["href"],
-                    "filename": info["filename"],
-                    "media_type": info["media_type"],
-                    "duration": info["duration"],
-                    "bytes": info["bytes"],
-                    "sha256": sha,
-                }
-            )
+        if self.config.overlay.enabled:
+            for block in store.blocks():
+                clip = block.audio
+                if clip is None or block.id not in rendered:
+                    continue
+                filename = clip_filename(
+                    clip.sha256, clip.media_type, self.config.audio.extensions
+                )
+                clips.append(
+                    {
+                        "block": block.id,
+                        "sha256": clip.sha256,
+                        "filename": filename,
+                        "href": f"{directory}/{filename}",
+                        "media_type": clip.media_type,
+                        "duration": clip.duration or 0.0,
+                        "bytes": sizes.get(clip.sha256, 0),
+                    }
+                )
 
-        self._prune_audio({clip["filename"] for clip in clips})
         write_json(
-            self.workdir / "audio" / "manifest.json",
+            self.workdir / "audio.json",
             {"version": STATE_VERSION, "clips": clips},
         )
 
@@ -401,60 +413,12 @@ class Pipeline:
         return (
             {
                 "clips": len(clips),
-                "files": len({clip["filename"] for clip in clips}),
+                "files": len({clip["sha256"] for clip in clips}),
                 "duration": sum(clip["duration"] for clip in clips),
-                "extracted": len(pending),
                 "warnings": warnings,
             },
-            ["audio"],
+            ["audio.json"],
         )
-
-    def _extract_clip(self, entry: dict[str, Any]) -> tuple[str, dict[str, Any]]:
-        """Decode one clip, write it under its content hash, return its manifest row."""
-        block = block_from_dict(entry)
-        if block.audio is None:  # pragma: no cover - filtered by the caller
-            raise BuildError(f"block {block.id} has no audio")
-        store = AudioStore(
-            self.config.audio.directory, extensions=self.config.audio.extensions
-        )
-        asset = store.add(block.audio)
-        target = self.workdir / asset.href
-        target.parent.mkdir(parents=True, exist_ok=True)
-        temporary = target.with_name(
-            f"{target.name}.{os.getpid()}-{threading.get_ident()}.tmp"
-        )
-        temporary.write_bytes(asset.data)
-        os.replace(temporary, target)
-        return entry["audio"]["sha256"], {
-            "href": asset.href,
-            "filename": asset.filename,
-            "media_type": asset.media_type,
-            "duration": asset.duration,
-            "bytes": len(asset.data),
-        }
-
-    def _audio_cache(self) -> dict[str, dict[str, Any]]:
-        """Previously extracted clips, keyed by content hash."""
-        path = self.workdir / "audio" / "manifest.json"
-        if not path.is_file():
-            return {}
-        try:
-            payload = read_json(path)
-        except (OSError, json.JSONDecodeError):
-            return {}
-        return {
-            clip["sha256"]: clip
-            for clip in payload.get("clips", ())
-            if isinstance(clip, dict) and clip.get("sha256")
-        }
-
-    def _prune_audio(self, keep: set[str]) -> None:
-        directory = self.workdir / "audio"
-        if not directory.is_dir():
-            return
-        for path in directory.iterdir():
-            if path.is_file() and path.name != "manifest.json" and path.name not in keep:
-                path.unlink()
 
     def _step_markup(self) -> tuple[dict[str, Any], list[str]]:
         blocks = self.blocks()
@@ -524,7 +488,7 @@ class Pipeline:
         documents = self.documents(blocks)
         publication = self.publication(blocks)
         overlays = read_json(self.workdir / "overlays.json")["overlays"]
-        clips = read_json(self.workdir / "audio" / "manifest.json")["clips"]
+        clips = read_json(self.workdir / "audio.json")["clips"]
         warnings: list[str] = []
 
         entries: dict[str, bytes] = {
@@ -534,8 +498,15 @@ class Pipeline:
         root = self.workdir / OEBPS
         for path in sorted(item for item in root.rglob("*") if item.is_file()):
             entries[f"{OEBPS}/{path.relative_to(root).as_posix()}"] = path.read_bytes()
-        for clip in clips:
-            entries[f"{OEBPS}/{clip['href']}"] = (self.workdir / clip["href"]).read_bytes()
+        store = self.store()
+        unique_clips = sorted(
+            {clip["href"]: clip for clip in clips}.values(), key=lambda c: c["href"]
+        )
+        for clip in unique_clips:
+            data = store.clip_bytes(clip["sha256"])
+            if data is None:
+                raise BuildError(f"clip {clip['sha256']} is missing from {DB_NAME}")
+            entries[f"{OEBPS}/{clip['href']}"] = data
 
         manifest = [
             ManifestItem("nav", "nav.xhtml", "application/xhtml+xml", properties="nav"),
@@ -562,7 +533,7 @@ class Pipeline:
         ]
         manifest += [
             ManifestItem(f"audio-{index}", clip["href"], clip["media_type"])
-            for index, clip in enumerate(clips, start=1)
+            for index, clip in enumerate(unique_clips, start=1)
         ]
 
         cover = _load_cover(self.config.book.cover_image, warnings)
@@ -615,8 +586,11 @@ class Pipeline:
             for entry in document["items"]
         }
 
+    def store(self) -> BlockStore:
+        return BlockStore(self.workdir / DB_NAME)
+
     def blocks(self) -> list[Block]:
-        return [block_from_dict(entry) for entry in self._blocks_payload()["blocks"]]
+        return self.store().blocks()
 
     def documents(self, blocks: list[Block] | None = None) -> list[Document]:
         lookup = {block.id: block for block in (blocks or self.blocks())}
@@ -626,19 +600,20 @@ class Pipeline:
         ]
 
     def assets(self) -> dict[str, AudioAsset]:
-        path = self.workdir / "audio" / "manifest.json"
+        path = self.workdir / "audio.json"
         if not path.is_file():
             return {}
-        assets: dict[str, AudioAsset] = {}
-        for clip in read_json(path)["clips"]:
-            assets[clip["block"]] = AudioAsset(
+        return {
+            clip["block"]: AudioAsset(
+                digest=clip["sha256"],
                 filename=clip["filename"],
                 href=clip["href"],
                 media_type=clip["media_type"],
                 data=b"",
                 duration=clip["duration"],
             )
-        return assets
+            for clip in read_json(path)["clips"]
+        }
 
     def publication(self, blocks: list[Block]) -> Publication:
         title = self.config.book.title.strip() or _derived_title(blocks, self.config)
@@ -669,13 +644,15 @@ class Pipeline:
         digest = hashlib.sha256()
         digest.update(f"v{STATE_VERSION}:{__version__}:{name}".encode())
         digest.update(self._config_slice(name).encode("utf-8"))
+        if name in STEP_BLOCK_FIELDS:
+            digest.update(b"blocks\0")
+            digest.update(self._blocks_digest(name).encode("ascii"))
+            digest.update(b"\0")
         for relative in STEP_INPUTS[name]:
             path = self.workdir / relative
             digest.update(relative.encode("utf-8"))
             digest.update(b"\0")
-            if relative == "blocks.json" and name in STEP_BLOCK_FIELDS:
-                digest.update(self._blocks_digest(name).encode("ascii"))
-            elif path.is_dir():
+            if path.is_dir():
                 digest.update(hash_tree(path).encode("ascii"))
             elif path.is_file():
                 digest.update(hash_file(path).encode("ascii"))
@@ -686,39 +663,26 @@ class Pipeline:
             digest.update(self._responses_hash().encode("ascii"))
         return digest.hexdigest()
 
-    def _blocks_payload(self) -> dict[str, Any]:
-        """Parse blocks.json once per run; it is by far the largest artifact."""
-        path = self.workdir / "blocks.json"
-        if not path.is_file():
-            return {"blocks": []}
-        stat = path.stat()
-        stamp = (stat.st_mtime_ns, stat.st_size)
-        if self._payload_cache is None or self._payload_cache[0] != stamp:
-            self._payload_cache = (stamp, read_json(path))
-        return self._payload_cache[1]
-
     def _blocks_digest(self, name: str) -> str:
-        """Fingerprint only the fields of blocks.json that ``name`` consumes."""
-        blocks = self._blocks_payload()["blocks"]
+        """Fingerprint only the block fields that ``name`` consumes."""
+        store = self.store()
+        if not store.path.is_file():
+            return "-"
         if name == "audio":
-            rows: Any = {
+            payload: Any = {
                 "clips": [
-                    [
-                        entry["id"],
-                        entry["audio"].get("sha256"),
-                        entry["audio"].get("media_type"),
-                        round(float(entry["audio"].get("duration") or 0.0), 6),
-                    ]
-                    for entry in blocks
-                    if entry.get("audio")
+                    [row[0], row[1], row[2], round(float(row[3] or 0.0), 6)]
+                    for row in store.rows(
+                        ("id", "audio_sha256", "audio_media_type", "audio_duration")
+                    )
+                    if row[1]
                 ],
                 "rendered": sorted(self.rendered_ids()),
             }
         else:
-            fields = STEP_BLOCK_FIELDS[name]
-            rows = [[entry.get(field) for field in fields] for entry in blocks]
+            payload = [list(row) for row in store.rows(STEP_BLOCK_FIELDS[name])]
         return hashlib.sha256(
-            json.dumps(rows, sort_keys=True, default=str).encode("utf-8")
+            json.dumps(payload, sort_keys=True, default=str).encode("utf-8")
         ).hexdigest()
 
     def _config_slice(self, name: str) -> str:

@@ -49,6 +49,7 @@ class AudioClip:
     data: bytes
     media_type: str
     duration: float | None = None
+    sha256: str = ""
 
     def with_duration(self, duration: float | None) -> AudioClip:
         return replace(self, duration=duration)

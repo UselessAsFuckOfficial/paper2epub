@@ -1,3 +1,4 @@
+import base64
 import json
 import shutil
 import zipfile
@@ -82,7 +83,7 @@ def test_resume_reports_what_is_already_done(local):
         "pending",
         "pending",
     ]
-    assert statuses[0].outputs == ["blocks.json"]
+    assert statuses[0].outputs == ["blocks.db"]
     assert statuses[3].duration is not None
 
 
@@ -117,11 +118,11 @@ def test_changing_a_config_option_only_reruns_the_affected_steps(local):
 def test_missing_artifact_is_detected(local):
     pipeline = Pipeline(local)
     pipeline.run()
-    (pipeline.workdir / "blocks.json").unlink()
+    (pipeline.workdir / "blocks.db").unlink()
 
     status = pipeline.status()[0]
     assert status.state == "missing"
-    assert "blocks.json" in status.detail
+    assert "blocks.db" in status.detail
 
 
 def test_deleted_output_is_rebuilt_by_the_package_step(local):
@@ -150,7 +151,7 @@ def test_a_failing_step_is_recorded(local, tmp_path):
 def test_force_reruns_every_step(local):
     pipeline = Pipeline(local)
     pipeline.run()
-    (pipeline.workdir / "blocks.json").unlink()
+    (pipeline.workdir / "blocks.db").unlink()
     assert states(pipeline)["ingest"] == "missing"
 
     pipeline.run(force=True)
@@ -239,9 +240,8 @@ def test_cli_status_and_stop_after(local, root, tmp_path, capsys):
 def test_a_heading_level_change_does_not_touch_audio(local, tmp_path):
     pipeline = Pipeline(local)
     pipeline.run()
-    audio = pipeline.workdir / "audio"
-    before = {path.name: path.stat().st_mtime_ns for path in audio.glob("*.m4a")}
-    assert len(before) == 2
+    audio_index = pipeline.workdir / "audio.json"
+    before = audio_index.read_bytes()
 
     path = tmp_path / "responses" / "response_0000.json"
     payload = json.loads(path.read_text(encoding="utf-8"))
@@ -252,14 +252,15 @@ def test_a_heading_level_change_does_not_touch_audio(local, tmp_path):
     assert states(pipeline)["audio"] == "done"
 
     pipeline.run()
-    after = {path.name: path.stat().st_mtime_ns for path in audio.glob("*.m4a")}
-    assert after == before
+    assert states(pipeline)["audio"] == "done"
+    assert audio_index.read_bytes() == before
 
 
 def test_a_text_only_change_does_not_touch_audio(local, tmp_path):
     pipeline = Pipeline(local)
     pipeline.run()
-    before = {path.name: path.stat().st_mtime_ns for path in (pipeline.workdir / "audio").glob("*.m4a")}
+    audio_index = pipeline.workdir / "audio.json"
+    before = audio_index.read_bytes()
 
     path = tmp_path / "responses" / "response_0001.json"
     payload = json.loads(path.read_text(encoding="utf-8"))
@@ -267,48 +268,65 @@ def test_a_text_only_change_does_not_touch_audio(local, tmp_path):
     path.write_text(json.dumps(payload), encoding="utf-8")
 
     pipeline.run()
-    after = {path.name: path.stat().st_mtime_ns for path in (pipeline.workdir / "audio").glob("*.m4a")}
-    assert after == before
     assert states(pipeline)["audio"] == "done"
+    assert audio_index.read_bytes() == before
 
 
-def test_only_the_missing_clip_is_extracted_again(local):
-    pipeline = Pipeline(local)
-    pipeline.run()
-    clips = sorted((pipeline.workdir / "audio").glob("*.m4a"))
-    victim = clips[0]
-    victim.unlink()
-
-    pipeline.run(from_step="audio")
-    assert victim.is_file()
-    summary = pipeline.state.load()["audio"].summary
-    assert summary["clips"] == 2
-    assert summary["extracted"] == 1
-
-
-def test_reused_audio_is_not_decoded_twice(local, tmp_path):
+def test_the_database_holds_blocks_and_clip_bytes(local, tmp_path):
     pipeline = Pipeline(local)
     pipeline.run()
 
-    source = json.loads((tmp_path / "responses" / "response_0001.json").read_text(encoding="utf-8"))
+    store = pipeline.store()
+    assert store.summary()["blocks"] == 3
+    clips = store.clips()
+    assert len(clips) == 3  # every clip in the responses, including the watermark
+    assert len(pipeline.assets()) == 2  # but the book only indexes the rendered ones
+
+    payload = json.loads((tmp_path / "responses" / "response_0000.json").read_text())
+    expected = base64.b64decode(payload["audio_base64"])
+    assert any(store.clip_bytes(sha) == expected for sha, *_rest in clips)
+
+
+def test_identical_audio_is_stored_once(local, tmp_path):
+    pipeline = Pipeline(local)
+    pipeline.run()
+
+    stored = pipeline.store().summary()["clips"]
+
+    source = json.loads((tmp_path / "responses" / "response_0001.json").read_text())
     source["blockId"] = "copy-of-0001"
     source["metadata"]["blockId"] = "copy-of-0001"
-    (tmp_path / "responses" / "response_0003.json").write_text(
-        json.dumps(source), encoding="utf-8"
-    )
+    (tmp_path / "responses" / "response_0003.json").write_text(json.dumps(source))
 
     pipeline.run()
     summary = pipeline.state.load()["audio"].summary
     assert summary["clips"] == 3
-    assert summary["files"] == 2  # same bytes -> one file
-    assert summary["extracted"] == 0
+    assert summary["files"] == 2
+    assert pipeline.store().summary()["clips"] == stored  # same bytes, no new row
 
 
-def test_force_ignores_the_audio_cache(local):
+def test_deleting_the_audio_index_rebuilds_only_that_step(local):
     pipeline = Pipeline(local)
     pipeline.run()
+    (pipeline.workdir / "audio.json").unlink()
+    database = pipeline.workdir / "blocks.db"
+    stamp = database.stat().st_ino
+
+    assert states(pipeline)["audio"] == "missing"
+    pipeline.run()
+    assert states(pipeline)["audio"] == "done"
+    assert database.stat().st_ino == stamp
+
+
+def test_force_rewrites_the_database(local):
+    pipeline = Pipeline(local)
+    pipeline.run()
+    database = pipeline.workdir / "blocks.db"
+    stamp = database.stat().st_ino
+
     pipeline.run(force=True)
-    assert pipeline.state.load()["audio"].summary["extracted"] == 2
+    assert database.stat().st_ino != stamp
+    assert pipeline.store().summary()["blocks"] == 3
 
 
 def test_parallel_and_serial_builds_are_identical(local):

@@ -7,7 +7,6 @@ what makes ``paper2epub status`` and resuming possible.
 
 from __future__ import annotations
 
-import base64
 import hashlib
 import json
 import os
@@ -16,7 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .models import AudioClip, Block, Word
+from .models import Block
 from .structure import Document, Item, Role
 
 STATE_VERSION = 1
@@ -27,64 +26,6 @@ STEPS: tuple[str, ...] = ("ingest", "structure", "audio", "markup", "overlays", 
 # ---------------------------------------------------------------------------
 # Artifacts
 # ---------------------------------------------------------------------------
-
-
-def block_to_dict(block: Block) -> dict[str, Any]:
-    audio = None
-    if block.audio is not None:
-        audio = {
-            "media_type": block.audio.media_type,
-            "duration": block.audio.duration,
-            "sha256": hashlib.sha256(block.audio.data).hexdigest(),
-            "data": base64.b64encode(block.audio.data).decode("ascii"),
-        }
-    return {
-        "id": block.id,
-        "kind": block.kind,
-        "text": block.text,
-        "transcript": block.transcript,
-        "page": block.page,
-        "order": block.order,
-        "start": block.start,
-        "duration": block.duration,
-        "heading_level": block.heading_level,
-        "source": block.source,
-        "words": [
-            {
-                "text": word.text,
-                "trailing": word.trailing,
-                "start": word.start,
-                "end": word.end,
-            }
-            for word in block.words
-        ],
-        "audio": audio,
-    }
-
-
-def block_from_dict(data: Mapping[str, Any]) -> Block:
-    audio_data = data.get("audio")
-    audio = None
-    if audio_data:
-        audio = AudioClip(
-            data=base64.b64decode(audio_data["data"]),
-            media_type=audio_data.get("media_type", ""),
-            duration=audio_data.get("duration"),
-        )
-    return Block(
-        id=data["id"],
-        kind=data.get("kind", ""),
-        text=data.get("text", ""),
-        transcript=data.get("transcript", ""),
-        page=int(data.get("page", 0)),
-        order=int(data.get("order", 0)),
-        start=float(data.get("start", 0.0)),
-        duration=float(data.get("duration", 0.0)),
-        words=tuple(Word(**word) for word in data.get("words", ())),
-        heading_level=data.get("heading_level"),
-        audio=audio,
-        source=data.get("source", ""),
-    )
 
 
 def document_to_dict(document: Document) -> dict[str, Any]:
