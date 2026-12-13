@@ -57,6 +57,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="re-run from STEP onwards, ignoring the earlier checkpoints",
     )
     build.add_argument("--force", action="store_true", help="re-run every step")
+    build.add_argument(
+        "--database", metavar="FILE", help="SQLite input with an items table"
+    )
     build.add_argument("--workdir", metavar="DIR", help="pipeline work directory")
     build.add_argument(
         "--workers",
@@ -72,6 +75,9 @@ def build_parser() -> argparse.ArgumentParser:
     _add_config_options(status)
     status.add_argument("-o", "--output", metavar="PATH", help="output .epub path")
     status.add_argument("-r", "--responses", metavar="DIR", help="directory with response files")
+    status.add_argument(
+        "--database", metavar="FILE", help="SQLite input with an items table"
+    )
     status.add_argument("--workdir", metavar="DIR", help="pipeline work directory")
     return parser
 
@@ -96,6 +102,8 @@ def _collect_overrides(args: argparse.Namespace) -> list[str]:
         overrides.append(f"packaging.output={json.dumps(args.output)}")
     if getattr(args, "responses", None):
         overrides.append(f"input.directory={json.dumps(args.responses)}")
+    if getattr(args, "database", None):
+        overrides.append(f"input.database={json.dumps(args.database)}")
     if getattr(args, "title", None):
         overrides.append(f"book.title={json.dumps(args.title)}")
     if getattr(args, "language", None):

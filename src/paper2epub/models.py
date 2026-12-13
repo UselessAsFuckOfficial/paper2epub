@@ -77,7 +77,7 @@ class Block:
         return not self.text.strip()
 
 
-def _decode_audio(value: str, source: str) -> AudioClip | None:
+def _decode_audio(value: str, source: str, media_type: str = "") -> AudioClip | None:
     if not value:
         return None
     try:
@@ -86,7 +86,7 @@ def _decode_audio(value: str, source: str) -> AudioClip | None:
         raise BlockError(f"{source}: audio_base64 is not valid base64 ({exc})") from exc
     if not payload:
         return None
-    return AudioClip(data=payload, media_type="")
+    return AudioClip(data=payload, media_type=media_type)
 
 
 def _parse_words(raw: Any, source: str) -> tuple[Word, ...]:
@@ -148,7 +148,11 @@ def parse_block(
     if not 1 <= heading_level <= 6:
         heading_level = 0
 
-    audio = _decode_audio(_as_str(data.get("audio_base64") or merged.get("audio_base64")), source)
+    audio = _decode_audio(
+        _as_str(data.get("audio_base64") or merged.get("audio_base64")),
+        source,
+        _as_str(merged.get("contentType")),
+    )
     if audio is not None:
         audio = audio.with_duration(
             _as_float(merged.get("itemDuration"), 0.0) or None

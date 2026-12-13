@@ -126,6 +126,40 @@ Generated details worth knowing:
   `accessibilityHazard`, …) is emitted by default;
 - block ids are sanitised into valid XML ids (`blk-<blockId>`).
 
+## Input database
+
+If you have the responses as a SQLite file instead of JSON files, point
+`input.database` (or `--database`) at it and the files are not read at all:
+
+```bash
+paper2epub build --database library.db
+```
+
+The file needs an `items` table with these columns - the rest of your schema
+(`visual_content`, `extracted_caption`, `audio_issues`, `cache_hit`,
+`coalesced`) is ignored:
+
+| column | used as |
+| --- | --- |
+| `id` | block id (unique; duplicates are skipped with a warning) |
+| `item_index`, `page` | reading order (`page`, then `item_index`) |
+| `type` | block kind (`main_title`, `text`, …) |
+| `content` | the text |
+| `heading_level` | 1-6 heading, anything else means body text |
+| `status` | only `completed` items are used |
+| `audio_base64`, `content_type` | the clip and its declared media type |
+| `start_time`, `item_duration` | narration timing |
+| `word_timestamps_new` | JSON array of `{text, whitespace, start_ts, end_ts}` |
+
+Missing tables or columns are an error rather than a silent skip, and a row
+with broken word-timing JSON is read without word-level overlays and reported.
+`content` is the only text column, so it is what every `text_source` uses.
+
+Building from a database and from the equivalent responses produces a
+byte-identical EPUB (there is a test for it). The input database is fingerprinted
+by size and mtime instead of content: hashing a multi-hundred-megabyte database
+on every `status` call would cost more than the ingest it guards.
+
 ## Helper manifest
 
 If Paper2Audio also writes a compact index next to the responses, drop it in as
@@ -167,7 +201,7 @@ the first step that is not finished.
 
 | # | step | reads | writes |
 | --- | --- | --- | --- |
-| 1 | `ingest` | `responses/*.json` (+ `manifest.json`) | `blocks.db` |
+| 1 | `ingest` | `responses/*.json`, a manifest, or an input database | `blocks.db` |
 | 2 | `structure` | `blocks.db` | `documents.json` |
 | 3 | `audio` | blocks + documents | `audio.json` (clip index) |
 | 4 | `markup` | blocks + documents | `OEBPS/text/*.xhtml`, `nav.xhtml`, `book.css` |
@@ -315,7 +349,8 @@ rebuilds.
 ## Limits
 
 - One block per response file; `responses/` is the input (plus an optional
-  `manifest.json`, see below).
+  `manifest.json`). Alternatively `input.database` replaces both with a single
+  SQLite file - see below.
 - Text is taken verbatim from `rawContent`/`transcript` (XML-escaped, never interpreted
   as markup).
 - Media overlays are word- or block-granular; nested `par` escalation is not emitted.

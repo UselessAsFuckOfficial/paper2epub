@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -26,7 +27,144 @@ class LoadReport:
     files: int
 
 
+ITEM_COLUMNS = (
+    "id",
+    "item_index",
+    "type",
+    "content",
+    "page",
+    "heading_level",
+    "status",
+    "audio_base64",
+    "content_type",
+    "start_time",
+    "item_duration",
+    "word_timestamps_new",
+)
+
+
 def load_blocks(config: EpubConfig) -> LoadReport:
+    """Read the book's blocks from ``input.database`` or the response files."""
+    database = config.input.database.strip()
+    if database:
+        return _load_from_database(Path(database).expanduser(), config)
+    return _load_from_files(config)
+
+
+def _load_from_database(path: Path, config: EpubConfig) -> LoadReport:
+    if not path.is_file():
+        raise IngestError(f"input database not found: {path}")
+
+    try:
+        connection = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    except sqlite3.Error as exc:
+        raise IngestError(f"{path}: cannot open database ({exc})") from exc
+    try:
+        columns = {
+            str(row[1]) for row in connection.execute("PRAGMA table_info(items)")
+        }
+        if not columns:
+            raise IngestError(f"{path}: no 'items' table")
+        missing = [name for name in ITEM_COLUMNS if name not in columns]
+        if missing:
+            raise IngestError(
+                f"{path}: items table is missing column(s): {', '.join(missing)}"
+            )
+        rows = connection.execute(
+            f"SELECT {', '.join(ITEM_COLUMNS)} FROM items ORDER BY page, item_index"
+        ).fetchall()
+    except sqlite3.Error as exc:
+        raise IngestError(f"{path}: cannot read items ({exc})") from exc
+    finally:
+        connection.close()
+
+    log.info("reading %d item(s) from %s", len(rows), path)
+
+    warnings: list[str] = []
+    blocks: list[Block] = []
+    seen: set[str] = set()
+
+    for row in rows:
+        record = dict(zip(ITEM_COLUMNS, row, strict=True))
+        block_id = str(record["id"] or "").strip()
+        if not block_id:
+            warnings.append(f"{path.name}: skipped item without an id")
+            continue
+        if block_id in seen:
+            warnings.append(f"{path.name}: skipped duplicate id {block_id}")
+            continue
+        seen.add(block_id)
+
+        try:
+            block = parse_block(
+                _item_payload(record, path.name, warnings),
+                source=f"{path.name}:{block_id}",
+                text_source=config.structure.text_source,
+            )
+        except BlockError as exc:
+            raise IngestError(str(exc)) from exc
+
+        if block is None:
+            warnings.append(
+                f"{path.name}: {block_id} skipped (status is not 'completed')"
+            )
+            continue
+        blocks.append(_resolve_duration(block, config, warnings))
+
+    if not blocks:
+        raise IngestError(f"{path}: no usable items found")
+
+    blocks.sort(key=lambda block: (block.page, block.order))
+    log.info(
+        "blocks: %d usable from %d item(s), %d warning(s)",
+        len(blocks),
+        len(rows),
+        len(warnings),
+    )
+    return LoadReport(blocks=blocks, warnings=warnings, files=len(rows))
+
+
+def _item_payload(
+    record: dict[str, object], source: str, warnings: list[str]
+) -> dict[str, object]:
+    """Shape an ``items`` row like a response file, so parsing is shared."""
+    block_id = str(record["id"])
+    return {
+        "status": record["status"],
+        "blockId": block_id,
+        "audio_base64": record["audio_base64"],
+        "metadata": {
+            "blockId": block_id,
+            "index": record["item_index"],
+            "type": record["type"],
+            "rawContent": record["content"],
+            "content": record["content"],
+            "page": record["page"],
+            "headingLevel": record["heading_level"],
+            "startTime": record["start_time"],
+            "itemDuration": record["item_duration"],
+            "contentType": record["content_type"],
+            "wordTimestampsNew": _json_list(
+                record["word_timestamps_new"], f"{source}:{block_id}", warnings
+            ),
+        },
+    }
+
+
+def _json_list(raw: object, source: str, warnings: list[str]) -> list:
+    if raw is None or raw == "":
+        return []
+    if isinstance(raw, list):
+        return raw
+    try:
+        value = json.loads(str(raw))
+    except json.JSONDecodeError:
+        warnings.append(f"{source}: word timings are not valid JSON, ignored")
+        return []
+    return value if isinstance(value, list) else []
+
+
+def _load_from_files(config: EpubConfig) -> LoadReport:
     directory = Path(config.input.directory)
     if not directory.is_dir():
         raise IngestError(f"response directory not found: {directory}")

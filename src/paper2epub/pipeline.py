@@ -95,7 +95,7 @@ class StepStatus:
 
 
 STEP_TITLES = {
-    "ingest": "read response files",
+    "ingest": "read the input items",
     "structure": "group blocks into documents",
     "audio": "extract narration clips",
     "markup": "render XHTML",
@@ -225,7 +225,7 @@ class Pipeline:
 
         log.info(
             "build start: %s -> %s (from %s)",
-            self.config.input.directory,
+            self.config.input.database.strip() or self.config.input.directory,
             self.config.packaging.output,
             STEPS[start],
         )
@@ -693,8 +693,21 @@ class Pipeline:
         return json.dumps(values, sort_keys=True, default=str)
 
     def _responses_hash(self) -> str:
-        directory = Path(self.config.input.directory)
         digest = hashlib.sha256()
+        database = self.config.input.database.strip()
+        if database:
+            path = Path(database).expanduser()
+            digest.update(path.name.encode("utf-8"))
+            if path.is_file():
+                stat = path.stat()
+                # Hashing a multi-hundred-MB database on every status call would
+                # cost more than the ingest it guards; size and mtime are enough.
+                digest.update(f"{stat.st_size}:{stat.st_mtime_ns}".encode("ascii"))
+            else:
+                digest.update(b"-")
+            return digest.hexdigest()
+
+        directory = Path(self.config.input.directory)
         try:
             manifest = manifests.resolve(self.config)
         except manifests.ManifestError:

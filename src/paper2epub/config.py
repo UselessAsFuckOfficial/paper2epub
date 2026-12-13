@@ -55,6 +55,7 @@ class InputConfig:
     directory: str = "responses"
     pattern: str = "response_*.json"
     manifest: str = ""             # empty -> <directory>/manifest.json when present
+    database: str = ""             # SQLite file with an items table; wins over directory
 
 
 @dataclass(slots=True)

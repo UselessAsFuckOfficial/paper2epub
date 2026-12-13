@@ -17,6 +17,7 @@ with Media Overlay (read-aloud) audio. Standard library only; `PyYAML` is option
 - `src/paper2epub/pipeline.py` — the six resumable steps, status and fingerprinting
 - `src/paper2epub/store.py` — SQLite (`blocks.db`) holding blocks and clip bytes
 - `src/paper2epub/manifest.py` — optional `manifest.json` (order, text, headings)
+- `src/paper2epub/ingest.py` — reads response files, a manifest or an `items` table
 - `src/paper2epub/state.py` — step records, input hashes, artifact (de)serialisation
 - `src/paper2epub/parallel.py` — optional thread pool (`pipeline.workers`), order preserving
 - `src/paper2epub/log.py` — rotating file logging (`configure_logging`, `get_logger`)
