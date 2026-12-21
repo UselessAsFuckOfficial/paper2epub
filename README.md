@@ -217,6 +217,25 @@ book (174 MB of responses) builds in 1.3 s instead of 2.5 s, peaks at 124 MB of
 memory instead of 382 MB, and occupies 75 MB in 9 files instead of 174 MB in
 609. `sqlite3 blocks.db` is a fine way to poke at a build.
 
+### When you do not want a cache
+
+| what | setting | flag |
+| --- | --- | --- |
+| ignore checkpoints: run every step, write no state | `pipeline.resume = false` | `--no-resume` |
+| delete the work directory before building | - | `--clean` |
+| delete the work directory after a successful build | `pipeline.keep_artifacts = false` | - |
+
+```bash
+paper2epub build --clean --no-resume   # the "start from nothing" button
+paper2epub build --clean               # wipe, then resume as usual
+```
+
+`--no-resume` is not a speed-up: a warm build that finds every step up to date
+costs about 20 ms on a 93 MB input database, because the database is
+fingerprinted by size and mtime instead of being hashed. What it buys is
+certainty - no state is read and none is written, so `status` reports every step
+as pending afterwards and the next ordinary build starts from scratch.
+
 ```bash
 paper2epub status                     # what is done, stale, pending or failed
 paper2epub build --stop-after audio   # run the first three steps, then stop

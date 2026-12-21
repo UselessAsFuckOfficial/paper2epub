@@ -143,6 +143,7 @@ class AccessibilityConfig:
 class PipelineConfig:
     workdir: str = ""              # empty -> <output dir>/.paper2epub
     keep_artifacts: bool = True    # False removes the work dir after a full build
+    resume: bool = True            # False ignores checkpoints: every step runs
     workers: int = 0               # 0 = serial; >1 overlaps file I/O
 
 

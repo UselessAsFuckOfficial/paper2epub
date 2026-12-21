@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import sys
 from pathlib import Path
 
@@ -57,6 +58,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="re-run from STEP onwards, ignoring the earlier checkpoints",
     )
     build.add_argument("--force", action="store_true", help="re-run every step")
+    build.add_argument(
+        "--no-resume",
+        dest="resume",
+        action="store_false",
+        help="skip checkpointing entirely: run every step and write no state",
+    )
+    build.add_argument(
+        "--clean", action="store_true", help="remove the work directory before building"
+    )
     build.add_argument(
         "--database", metavar="FILE", help="SQLite input with an items table"
     )
@@ -115,6 +125,8 @@ def _collect_overrides(args: argparse.Namespace) -> list[str]:
         overrides.append("overlay.enabled=false")
     if getattr(args, "granularity", None):
         overrides.append(f"overlay.granularity={json.dumps(args.granularity)}")
+    if getattr(args, "resume", True) is False:
+        overrides.append("pipeline.resume=false")
     return overrides
 
 
@@ -184,6 +196,8 @@ def main(argv: list[str] | None = None) -> int:
         )
         if args.command == "status":
             return _print_status(pipeline, config)
+        if getattr(args, "clean", False):
+            shutil.rmtree(pipeline.workdir, ignore_errors=True)
         if args.no_log:
             config.logging.enabled = False
         if args.log_file:

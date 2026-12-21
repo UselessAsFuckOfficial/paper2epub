@@ -318,6 +318,63 @@ def test_deleting_the_audio_index_rebuilds_only_that_step(local):
     assert database.stat().st_ino == stamp
 
 
+def test_no_resume_runs_every_step_without_checkpoints(local):
+    local.pipeline.resume = False
+    pipeline = Pipeline(local)
+
+    result = pipeline.run()
+
+    assert result.blocks == 3
+    assert result.output.is_file()
+    assert not (pipeline.workdir / "state.json").exists()
+
+
+def test_no_resume_ignores_existing_checkpoints(local, tmp_path):
+    pipeline = Pipeline(local)
+    pipeline.run()
+    state = pipeline.workdir / "state.json"
+    stamp = state.stat().st_mtime_ns
+
+    path = tmp_path / "responses" / "response_0001.json"
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["metadata"]["rawContent"] = "Someone Else"
+    payload["metadata"]["wordTimestampsNew"] = []
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+    local.pipeline.resume = False
+    result = Pipeline(local).run()
+
+    assert state.stat().st_mtime_ns == stamp  # the old checkpoints are untouched
+    with zipfile.ZipFile(result.output) as archive:
+        page = archive.read("OEBPS/text/chapter-0001.xhtml").decode("utf-8")
+    assert "Someone Else" in page
+
+
+def test_clean_and_no_resume_flags(root, tmp_path, capsys):
+    shutil.copytree(root / "responses", tmp_path / "responses")
+    args = [
+        "-c",
+        str(root / "config" / "sample.epub.toml"),
+        "-r",
+        str(tmp_path / "responses"),
+        "-o",
+        str(tmp_path / "book.epub"),
+    ]
+    assert main(["build", *args, "--no-log"]) == 0
+
+    workdir = tmp_path / ".paper2epub"
+    stray = workdir / "leftover.txt"
+    stray.write_text("from an earlier run", encoding="utf-8")
+
+    capsys.readouterr()
+    assert main(["build", *args, "--no-log", "--clean", "--no-resume"]) == 0
+
+    assert not stray.exists()
+    assert not (workdir / "state.json").exists()
+    assert (tmp_path / "book.epub").is_file()
+    assert "3 blocks" in capsys.readouterr().out
+
+
 def test_force_rewrites_the_database(local):
     pipeline = Pipeline(local)
     pipeline.run()

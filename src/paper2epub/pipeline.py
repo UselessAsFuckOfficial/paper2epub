@@ -165,6 +165,8 @@ class Pipeline:
         self.state = StateFile(self.workdir / "state.json")
         self.workers = config.pipeline.workers if workers is None else workers
         self._force = False
+        self._checkpointed = bool(config.pipeline.resume)
+        self._session: dict[str, StepRecord] = {}
 
     # -- inspection ---------------------------------------------------------
 
@@ -214,12 +216,17 @@ class Pipeline:
             raise BuildError("--stop-after cannot come before --from")
 
         self._force = force
-        start = self._start_index(force=force, from_step=from_step)
+        self._session = {}
+        if self._checkpointed:
+            start = self._start_index(force=force, from_step=from_step)
+        else:
+            start = STEPS.index(from_step) if from_step else 0
+            log.info("checkpoints disabled (pipeline.resume = false): every step runs")
         if stop_after is not None and STEPS.index(stop_after) < start:
             following = STEPS[STEPS.index(stop_after) + 1]
             log.info("stopped after %s: already done", stop_after)
             return self._result(stopped_after=stop_after, next_step=following)
-        if start == len(STEPS):
+        if self._checkpointed and start == len(STEPS):
             log.info("every step is up to date, nothing to do")
             return self._result()
 
@@ -231,7 +238,7 @@ class Pipeline:
         )
 
         for name in STEPS[start:]:
-            if not force and not from_step:
+            if self._checkpointed and not force and not from_step:
                 record = self.state.load().get(name)
                 if self._step_status(name, record).state == "done":
                     log.info("step %s: up to date", name)
@@ -282,17 +289,21 @@ class Pipeline:
 
         record = StepRecord(
             name=name,
-            input_hash=self._input_hash(name),
+            input_hash=self._input_hash(name) if self._checkpointed else "",
             duration=time.monotonic() - started,
             outputs=outputs,
             summary=summary,
         )
-        records = self.state.load()
-        records[name] = record
-        self.state.save(records)
+        self._session[name] = record
+        if self._checkpointed:
+            records = self.state.load()
+            records[name] = record
+            self.state.save(records)
         log.info("step %s: done in %.2fs", name, record.duration)
 
     def _record_failure(self, name: str, error: str, duration: float) -> None:
+        if not self._checkpointed:
+            return
         records = self.state.load()
         records[name] = StepRecord(
             name=name,
@@ -739,7 +750,8 @@ class Pipeline:
     def _result(
         self, *, stopped_after: str | None = None, next_step: str | None = None
     ) -> BuildResult:
-        records = self.state.load()
+        records = self.state.load() if self._checkpointed else {}
+        records.update(self._session)
 
         def summary(name: str, key: str, default: Any = 0) -> Any:
             record = records.get(name)
