@@ -230,6 +230,10 @@ paper2epub build --clean --no-resume   # the "start from nothing" button
 paper2epub build --clean               # wipe, then resume as usual
 ```
 
+Neither `--clean` nor `keep_artifacts = false` ever deletes the EPUB itself, even
+when `pipeline.workdir` is the output directory (a plain `rm -rf` on the work
+directory would take the book with it).
+
 `--no-resume` is not a speed-up: a warm build that finds every step up to date
 costs about 20 ms on a 93 MB input database, because the database is
 fingerprinted by size and mtime instead of being hashed. What it buys is

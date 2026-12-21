@@ -7,9 +7,9 @@ from pathlib import Path
 import pytest
 
 from paper2epub.builder import build_epub
-from paper2epub.cli import main
+from paper2epub.cli import _report, main
 from paper2epub.config import ConfigError, load_config
-from paper2epub.pipeline import BuildError, Pipeline, default_workdir
+from paper2epub.pipeline import BuildError, BuildResult, Pipeline, default_workdir
 from paper2epub.state import STEPS
 
 
@@ -316,6 +316,52 @@ def test_deleting_the_audio_index_rebuilds_only_that_step(local):
     pipeline.run()
     assert states(pipeline)["audio"] == "done"
     assert database.stat().st_ino == stamp
+
+
+def test_workdir_holding_the_output_keeps_the_book(local, tmp_path):
+    dist = tmp_path / "dist"
+    local.packaging.output = str(dist / "book.epub")
+    local.pipeline.workdir = str(dist)
+    local.pipeline.keep_artifacts = False
+
+    result = Pipeline(local).run()
+
+    assert result.output.is_file()
+    assert [path.name for path in dist.iterdir()] == ["book.epub"]
+
+
+def test_clean_workdir_spares_the_book_but_not_the_artifacts(local, tmp_path):
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    book = dist / "book.epub"
+    book.write_text("previous build", encoding="utf-8")
+    (dist / "blocks.db").write_text("cache", encoding="utf-8")
+    (dist / "OEBPS").mkdir()
+    local.packaging.output = str(book)
+    local.pipeline.workdir = str(dist)
+
+    Pipeline(local).clean_workdir()
+
+    assert book.read_text(encoding="utf-8") == "previous build"
+    assert not (dist / "blocks.db").exists()
+    assert not (dist / "OEBPS").exists()
+
+
+def test_report_survives_a_missing_output(tmp_path, capsys):
+    result = BuildResult(
+        output=tmp_path / "gone.epub",
+        documents=1,
+        blocks=3,
+        narrated_blocks=3,
+        audio_files=2,
+        overlays=1,
+        total_duration=1.9,
+        warnings=[],
+    )
+
+    _report(result, quiet=False)
+
+    assert "missing" in capsys.readouterr().out
 
 
 def test_no_resume_runs_every_step_without_checkpoints(local):

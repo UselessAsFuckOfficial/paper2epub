@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import shutil
 import sys
 from pathlib import Path
 
@@ -147,7 +146,11 @@ def _report(result: BuildResult, *, quiet: bool, log_path: Path | None = None) -
             print(f"  log: {log_path}")
         return
     duration = result.total_duration
-    print(f"wrote {result.output} ({result.output.stat().st_size / 1024:.1f} KiB)")
+    try:
+        size = f"{result.output.stat().st_size / 1024:.1f} KiB"
+    except OSError:
+        size = "missing"
+    print(f"wrote {result.output} ({size})")
     print(
         f"  {result.blocks} blocks, {result.documents} documents, "
         f"{result.overlays} media overlays, {result.audio_files} audio files, "
@@ -197,7 +200,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "status":
             return _print_status(pipeline, config)
         if getattr(args, "clean", False):
-            shutil.rmtree(pipeline.workdir, ignore_errors=True)
+            pipeline.clean_workdir()
         if args.no_log:
             config.logging.enabled = False
         if args.log_file:

@@ -45,6 +45,9 @@ with Media Overlay (read-aloud) audio. Standard library only; `PyYAML` is option
 - Steps fingerprint blocks with SQL column projections (`STEP_BLOCK_FIELDS`), not
   by hashing `blocks.db` (it contains the clips, so its bytes change for reasons
   that have nothing to do with a step's inputs).
+- Work-directory cleanup goes through `Pipeline.clean_workdir()`, never
+  `shutil.rmtree(workdir)`: the work dir may be the output directory, so a plain
+  rmtree deletes the book that was just built.
 - `pipeline.resume = false` must stay a pure "no checkpoints" mode: no
   `status()` call, no `_input_hash`, no state writes. Keep step summaries in
   `_session` so `BuildResult` still reports counts and warnings.

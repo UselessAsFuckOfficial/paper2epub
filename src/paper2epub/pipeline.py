@@ -257,7 +257,7 @@ class Pipeline:
         log.info("build finished: %s", self.config.packaging.output)
         result = self._result()
         if not self.config.pipeline.keep_artifacts:
-            shutil.rmtree(self.workdir, ignore_errors=True)
+            self.clean_workdir()
         return result
 
     def _start_index(self, *, force: bool, from_step: str | None) -> int:
@@ -313,6 +313,33 @@ class Pipeline:
             error=error,
         )
         self.state.save(records)
+
+    def clean_workdir(self) -> None:
+        """Delete the work directory, but never the book inside it.
+
+        ``pipeline.workdir`` may be the output directory itself, in which case a
+        plain ``rmtree`` would delete the file that was just written.
+        """
+        workdir = self.workdir.resolve()
+        if not workdir.exists():
+            return
+        output = Path(self.config.packaging.output).resolve()
+        if not output.is_relative_to(workdir):
+            shutil.rmtree(workdir, ignore_errors=True)
+            return
+
+        keep = {output}
+        for parent in output.parents:
+            if not parent.is_relative_to(workdir) or parent == workdir:
+                break
+            keep.add(parent)
+        for child in workdir.iterdir():
+            if child.resolve() in keep:
+                continue
+            if child.is_dir():
+                shutil.rmtree(child, ignore_errors=True)
+            else:
+                child.unlink(missing_ok=True)
 
     def _reset_step(self, name: str) -> None:
         for relative in STEP_ARTIFACTS[name]:
